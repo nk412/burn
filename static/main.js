@@ -258,6 +258,7 @@ function frame(time) {
   if (pace) changeSpeed(dt);
   if (speed > 0 && (blaze?.active || lighter)) dirty = true;
   if (dirty) {
+    if (sharpened) soften();
     const k = 1 - Math.exp(-dt * 14);
     let moving = Boolean(turn) || (dragging && !blaze?.done) || spin.yaw !== 0 || spin.pitch !== 0;
     for (const key of ['yaw', 'pitch', 'x', 'y', 'distance']) {
@@ -283,9 +284,13 @@ function frame(time) {
       camera.renderMoving();
     }
     dirty = moving || focusing;
-  } else if (blaze?.active) { // paused
+    still = 0;
+  } else if (blaze?.active && !sharpened) { // paused, and just come to rest
+    still += dt;
+    if (still > SETTLE) sharpen();
+  } else if (blaze?.active) {
     wall.blur = 0; // many exposures through the lens blur it for real
-    camera.refineFire(fire, blaze);
+    waiting = !camera.refineFire(fire, blaze);
   } else {
     wall.blur = 0;
     camera.refine(dt);
@@ -476,7 +481,7 @@ function burn(dt, moving) {
     return;
   }
   if (!blaze.active) camera.setSharpness(1);
-  else if (speed > 0 && !waited) keepSmooth(sinceDrawn); // fewer pixels would not make the simulation faster
+  else if (!sharpened && !waited) keepSmooth(sinceDrawn); // fewer pixels would not make the simulation faster
   sinceDrawn = 0;
   waited = false;
   blaze.setPixelScale(camera.pixelScale);
@@ -547,7 +552,6 @@ function settleLight(dt) {
 }
 
 const EASE_TIME = 0.2; // s to go from one speed to another
-let playingSharpness = 1;
 /** Ease the fire to a speed. */
 function setSpeed(value) {
   if (value !== (pace ? pace.to : speed)) pace = { from: speed, to: value, t: 0 };
@@ -570,9 +574,24 @@ function changeSpeed(dt) {
   // the moment now on screen.
   if (before === 1 && speed < 1) owed = span * 0.999;
   if (before < 1 && speed === 1) owed -= span;
-  // A paused picture can take its time, so draw it at full resolution.
-  if (before > 0 && speed === 0) { playingSharpness = camera.sharpness; camera.setSharpness(1); dirty = true; }
-  if (before === 0 && speed > 0) camera.setSharpness(playingSharpness);
+}
+
+// A paused picture at rest can take its time, so it is drawn at a higher resolution. Turning it or
+// zooming in goes back to the one that keeps motion smooth. On a phone's small screen full resolution
+// looks almost the same as PHONE_SHARP, and takes nearly twice the work.
+const SETTLE = 0.15; // s without motion before it sharpens, so a pause in a gesture doesn't set it off
+let still = 0;       // s since anything moved
+let sharpened = false;
+let movingSharpness = 1;
+function sharpen() {
+  sharpened = true;
+  movingSharpness = camera.sharpness;
+  camera.setSharpness(PHONE ? PHONE_SHARP : 1);
+  burn(0, false); // a new size clears the canvas
+}
+function soften() {
+  sharpened = false;
+  camera.setSharpness(movingSharpness);
 }
 
 const lightsAreOn = () => lightsButton.getAttribute('aria-pressed') === 'true';
@@ -635,7 +654,7 @@ document.getElementById('photo').addEventListener('click', () => takePhoto(canva
 
 function putOut() {
   camera.setSharpness(1);
-  playingSharpness = 1;
+  sharpened = false;
   clearTimeout(quietTimer);
   document.body.classList.remove('watching');
   lighter = null;

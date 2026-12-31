@@ -432,7 +432,7 @@ export function createBlaze(print, fire, scene) {
       turnToAsh(f, dt);
 
       f.bow = 0.035 * caught * w1(6, 0.8);
-      f.mesh.userData.uniforms.uPos.value.needsUpdate = true;
+      f.mesh.userData.upload();
     }
   }
 
@@ -480,7 +480,7 @@ export function createBlaze(print, fire, scene) {
     room.updateMatrixWorld(true);
     for (const tween of print.tweens) tween.show(1);
     for (const f of flakes) {
-      f.mesh.userData.tween.show(1);
+      for (const tween of f.mesh.userData.tweens) tween.show(1);
       if (!f.latest) continue;
       f.mesh.position.copy(f.latest.position);
       f.mesh.quaternion.copy(f.latest.quaternion);
@@ -490,7 +490,7 @@ export function createBlaze(print, fire, scene) {
   function remember() {
     for (const tween of print.tweens) tween.remember();
     for (const f of flakes) {
-      f.mesh.userData.tween.remember();
+      for (const tween of f.mesh.userData.tweens) tween.remember();
       f.earlier = { position: f.mesh.position.clone(), quaternion: f.mesh.quaternion.clone() };
     }
   }
@@ -548,7 +548,7 @@ export function createBlaze(print, fire, scene) {
     show(t, view, held) {
       for (const tween of print.tweens) tween.show(t);
       for (const f of flakes) {
-        f.mesh.userData.tween.show(t);
+        for (const tween of f.mesh.userData.tweens) tween.show(t);
         if (!f.earlier || t >= 1) continue;
         f.mesh.position.lerpVectors(f.earlier.position, f.latest.position, t);
         f.mesh.quaternion.slerpQuaternions(f.earlier.quaternion, f.latest.quaternion, t);
@@ -574,7 +574,7 @@ export function createBlaze(print, fire, scene) {
       if (slow) remember();
       else {
         for (const tween of print.tweens) tween.forget();
-        for (const f of flakes) f.mesh.userData.tween.forget();
+        for (const f of flakes) for (const tween of f.mesh.userData.tweens) tween.forget();
       }
       lastStep = dt;
       time += dt;
