@@ -29,7 +29,7 @@ export function sheetHalfSize(aspect) {
 
 const NX = 190, NY = 150;
 
-/** Front and back faces, the cut edge, then inner layers that only show once burnt.
+/** Front and back faces, and the cut edge. The walls of holes are the shader's work.
  *  Positions are sheet coordinates (-1..1) and depth; the shader bends them. */
 function sheetGeometry() {
   const position = [], normal = [], face = [], layers = [];
@@ -62,8 +62,6 @@ function sheetGeometry() {
       push(x, y, -0.5, n, 2);
     }
   }
-  layer(0.17, 3, 1);
-  layer(-0.17, 3, -1);
 
   /** The triangles, from every point or only every second one each way. */
   const cut = (step) => {
@@ -87,8 +85,6 @@ function sheetGeometry() {
         index.push(a, a + 1, b + 1, a, b + 1, b);
       }
     }
-    squares(layers[2]);
-    squares(layers[3]);
     return { nx: NX / step, ny: NY / step, all: Uint32Array.from(index), layers: starts, edge };
   };
 
@@ -181,7 +177,7 @@ uniform vec2 uHalf;
 uniform vec2 uGrid;
 varying vec2 vSheet;
 varying float vFace;
-varying vec3 vAcross;
+varying vec3 vAcross, vAlong;
 varying float vCover;
 
 vec4 particle(ivec2 c) {
@@ -226,6 +222,7 @@ along3 *= perCm.y;
 vec3 facing = normalize(cross(across3, along3) + vec3(0.0, 0.0, 1e-6));
 vec3 objectNormal = normal.x * normalize(across3) + normal.y * normalize(along3) + normal.z * facing;
 vAcross = normalMatrix * across3;
+vAlong = normalMatrix * along3;
 `;
 
 const VERTEX_POSITION = /* glsl */`
@@ -234,11 +231,13 @@ vec3 transformed = bent + facing * position.z * ${THICKNESS};
 
 const OUTLINE_VERTEX = /* glsl */`
 ${VERTEX_HEAD}
+varying vec3 vViewPosition;
 void main() {
   ${VERTEX_NORMAL}
   ${VERTEX_POSITION}
   vec4 mvPosition = vec4(transformed, 1.0);
   mvPosition = modelViewMatrix * mvPosition;
+  vViewPosition = -mvPosition.xyz;
   gl_Position = projectionMatrix * mvPosition;
 }
 `;
@@ -272,7 +271,7 @@ const float SPREAD = 1.69; // how far the browning reaches
 const float SOOT_CELL = ${(BLOCK * CELL).toFixed(3)}; // cm
 varying vec2 vSheet;
 varying float vFace;
-varying vec3 vAcross;
+varying vec3 vAcross, vAlong;
 varying float vCover;
 
 /** The slope left by handling: on some prints a corner once bent back, and a few small dents. */
@@ -324,14 +323,18 @@ vec4 smoothAt(sampler2D cells, vec2 s) {
 vec4 burnAt(vec2 s) { return smoothAt(uBurn, s); }
 /** How far the paper is stretched. Its particles sit on the sheet's rim, where the cells of the burn lie inside it. */
 float pullAt(vec2 s) { return smoothAt(uPull, s * (uGrid - 1.0) / uGrid).r * ${PULL_RANGE.toFixed(1)}; }
+/** How much more paper there is at a spot than it takes to hold: above 0 is paper, below is a hole.
+ *  jog: where its noise moves it, held: what it takes, pull: how much being stretched adds to that. */
+float marginAt(vec2 s, vec2 jog, float held, float pull) {
+  return burnAt(s + jog).b - held - (pull > 0.0 ? pull * smoothstep(1.45, 2.45, pullAt(s)) : 0.0);
+}
 `;
 
 // Which spots are paper and which are holes.
 const FRAGMENT_HOLES = /* glsl */`
 vec2 grainUv = vSheet / ${GRAIN_TILE_CM.toFixed(1)};
 bool isFront = vFace < 0.5;
-bool isEdge = vFace > 1.5 && vFace < 2.5;
-bool isInside = vFace > 2.5;
+bool isEdge = vFace > 1.5;
 
 // Noise for the burn, from ragged millimetres down to fine flakes.
 vec3 ragged = (texture2D(uInk, grainUv * 0.11 + 0.37).rgb - 0.5) * 2.4;
@@ -339,13 +342,15 @@ vec3 flaky = (texture2D(uInk, grainUv * 0.43 + 0.71).rgb - 0.5) * 2.4;
 #ifdef UNTOUCHED
 const vec4 burn = vec4(0.0, 1.0, 1.0, 0.0);
 const float pulled = 1.0, steady = 1.0;
+const vec2 jog = vec2(0.0);
 #else
 vec4 burn = burnAt(vSheet + ragged.rg * 0.010);
 // Stretched char would draw the noise out into a comb, so there the edge has none.
 float pulled = burn.g < 0.75 ? pullAt(vSheet) : 1.0;
 float steady = 1.0 - smoothstep(1.0, 1.45, pulled);
 // Tears are rougher than the soft line where browning starts.
-burn.b = burnAt(vSheet + (ragged.rg * 0.032 + flaky.rg * 0.012) * steady).b;
+vec2 jog = (ragged.rg * 0.032 + flaky.rg * 0.012) * steady;
+burn.b = burnAt(vSheet + jog).b;
 #endif
 float heat = burn.r * ${HEAT_RANGE.toFixed(1)};
 float charred = 1.0 - burn.g;
@@ -363,11 +368,15 @@ float worn = smoothstep(0.25, 0.8, charred);
 float label = texelFetch(uLabels, ivec2(clamp((vSheet / (2.0 * uHalf) + 0.5) * (uGrid - 1.0) + 0.5, vec2(0.0), uGrid - 1.0)), 0).r;
 if (abs(label * 255.0 - uId) > 0.5) discard;
 #endif
-float eaten = 0.30 + worn * (0.14 + mix(0.09, 0.10 * clamp(ragged.b + 0.5, 0.0, 1.0) + 0.08 * clamp(flaky.b + 0.5, 0.0, 1.0), steady));
-eaten += worn * smoothstep(1.45, 2.45, pulled) * 0.9;
-eaten += 1.1 * smoothstep(0.0, 0.16, uCrumble * 1.2 - clamp(0.5 + 0.34 * ragged.g + 0.30 * flaky.r, 0.04, 1.0));
-// How much of the pixel is paper. Cutting whole pixels out would leave every hole with a stepped edge.
+float held = 0.30 + worn * (0.14 + mix(0.09, 0.10 * clamp(ragged.b + 0.5, 0.0, 1.0) + 0.08 * clamp(flaky.b + 0.5, 0.0, 1.0), steady));
+held += 1.1 * smoothstep(0.0, 0.16, uCrumble * 1.2 - clamp(0.5 + 0.34 * ragged.g + 0.30 * flaky.r, 0.04, 1.0));
+float pull = pulled > 1.1 ? worn * 0.9 : 0.0;
+float eaten = held + pull * smoothstep(1.45, 2.45, pulled);
 float margin = solid - eaten, soft = clamp(fwidth(margin), 1e-4, 0.8);
+// Paper has a thickness, so past the edge of a hole you see its cut wall.
+float reach = margin;         // the most paper met on the way through
+float wall = 0.0, down = 0.0; // how much of the pixel is wall, and how far down it, 0 to 1
+vec2 cut = vSheet;            // where on the sheet that is
 // A hairline crack shows the dark inside of the char. Only wider gaps open onto the wall.
 bool crack = false;
 #ifndef WHOLE
@@ -379,19 +388,48 @@ if (margin < 0.5 * soft) {
     shut += min(step(0.5, burnAt(vSheet + r).b), step(0.5, burnAt(vSheet - r).b));
   }
   if (shut < 0.5 || uCrumble > 0.0 || pulled > 1.36) { // char pulled apart is torn, not cracked
-    if (margin < -0.5 * soft) discard;
+#ifndef FLAT
+    vec3 out3 = normalize(cross(vAcross, vAlong)) * (isFront ? 1.0 : -1.0), ray = -normalize(vViewPosition);
+    float steep = -dot(ray, out3);
+    if (vFace < 1.5 && steep > 0.12) { // looking into the paper, not out of its far side
+      // Tightly curled, the paper bends away from a glancing look before it gets far. Pulled to threads, it has no thickness left.
+      vec3 aside = (ray + out3 * steep) * ${THICKNESS} / max(steep, 0.33) * (1.0 - smoothstep(2.2, 3.0, pulled));
+      vec2 through = vec2(dot(aside, vAcross) / dot(vAcross, vAcross), dot(aside, vAlong) / dot(vAlong, vAlong));
+      float before = margin;
+      for (int i = 1; i <= 4; i++) {
+        float t = float(i) * 0.25, next = marginAt(vSheet + through * t, jog, held, pull);
+        if (reach <= 0.0) down = next > 0.0 ? t - 0.25 * next / max(next - before, 1e-4) : t;
+        reach = max(reach, next);
+        before = next;
+      }
+      wall = clamp(0.5 - margin / soft, 0.0, 1.0);
+      cut = vSheet + through * down;
+    }
+#endif
   } else {
     crack = margin < 0.0;
-    margin = soft;
+    reach = soft;
   }
 }
-if (isInside && charred < 0.02 && scorch < 0.9) discard;
+// How much of the pixel is paper. Cutting whole pixels out would leave every hole with a stepped edge.
+float covers = margin >= 0.5 * soft ? 1.0 : clamp(reach / clamp(fwidth(reach), 1e-4, 0.8) + 0.5, 0.0, 1.0);
+if (crack) covers = 1.0;
+if (covers <= 0.0) discard;
 #endif
 `;
 
 // Colour: the image as dye on paper. Matte paper has no true black or white.
 // Then the burn: holes, browning, char and ash.
 const FRAGMENT_COLOUR = /* glsl */`
+#ifndef WHOLE
+if (wall > 0.0) { // it is as burnt as the paper it cuts through
+  vec4 there = burnAt(cut);
+  heat = mix(heat, there.r * ${HEAT_RANGE.toFixed(1)}, wall);
+  charred = mix(charred, 1.0 - there.g, wall);
+  dist = mix(dist, max(0.0, there.a * 2.0 - 1.0) * ${DIST_RANGE.toFixed(1)}, wall);
+  worn = smoothstep(0.25, 0.8, charred);
+}
+#endif
 vec3 photo = texture2D(uPhoto, vSheet / (2.0 * uImageHalf) + 0.5).rgb;
 vec3 inkNoise = texture2D(uInk, grainUv * 1.37 + 0.21).rgb - 0.5;
 vec2 inside = uImageHalf - abs(vSheet);
@@ -403,6 +441,13 @@ if (charred > 0.3 || solid < 0.985) {
   float here = burnAt(vSheet).b;
   vec2 fall = vec2(burnAt(vSheet + vec2(H, 0.0)).b, burnAt(vSheet + vec2(0.0, H)).b) - here;
   toHole = (solid - eaten) / max(length(fall) / H, 0.15);
+#ifndef WHOLE
+  if (wall > 0.0) { // where char was torn and not burnt away, the wall is no nearer to a burnt edge than its face
+    here = burnAt(cut + jog).b;
+    fall = vec2(burnAt(cut + jog + vec2(H, 0.0)).b, burnAt(cut + jog + vec2(0.0, H)).b) - here;
+    toHole = mix(toHole, max(0.0, here - held) / max(length(fall) / H, 0.15), wall);
+  }
+#endif
 }
 if (crack) toHole = 0.3;
 
@@ -523,6 +568,9 @@ float reached = max(0.0, toHole + 0.10 * ragged.g + 0.045 * flaky.r + 0.05 * blo
 surface *= mix(vec3(1.0), vec3(0.62, 0.40, 0.20), smoothstep(0.492, 0.124, reached));
 surface = mix(surface, vec3(0.075, 0.045, 0.028), smoothstep(0.24, 0.09, reached));
 surface = mix(surface, vec3(0.018, 0.014, 0.012), smoothstep(0.12, 0.03, reached));
+// Broken char is paler than its skin: loose fibres, deepest in shade halfway down.
+vec3 fibres = vec3(0.105, 0.095, 0.087) * max(0.35, 1.0 + 1.1 * inkNoise.g + 0.45 * flaky.b + 0.35 * ragged.r) * (0.55 + 1.8 * (down - 0.5) * (down - 0.5));
+coal = mix(coal, fibres, wall * (1.0 - cooled));
 diffuseColor.rgb = mix(surface, coal, smoothstep(0.10, 0.75, charred));
 // Paper curled over this spot keeps light off it.
 float covered = clamp(vCover, 0.0, 1.0) * ((vFace > 0.5 && vFace < 1.5) ? 0.0 : 1.0);
@@ -553,6 +601,21 @@ const FRAGMENT_SURFACE = /* glsl */`
   normal = normalize(normal - strength * (slope.x * across + slope.y * along));
   float alpha = roughnessFactor * roughnessFactor;
   roughnessFactor = sqrt(sqrt(alpha * alpha + strength * strength * lost));
+#ifndef WHOLE
+  // The lip is rounded: it turns over from the face, down the wall, and under.
+  if (!crack && !isEdge && worn > 0.0 && margin < 0.45) {
+    const float H = 0.02;
+    float here = marginAt(cut, jog, held, pull);
+    vec2 rise = vec2(marginAt(cut + vec2(H, 0.0), jog, held, pull), marginAt(cut + vec2(0.0, H), jog, held, pull)) - here;
+    float slant = length(rise) / H;
+    if (slant > 0.5) {
+      vec3 away = -normalize(rise.x * across + rise.y * along);
+      float lip = 0.7 * worn * smoothstep(0.035, 0.0, margin / slant);
+      normal = normalize(mix(normal + away * lip, normal * (0.7 - 1.4 * down) + away, wall));
+      roughnessFactor = mix(roughnessFactor, 0.95, wall);
+    }
+  }
+#endif
 }
 `;
 
@@ -709,9 +772,10 @@ const SOFTBOX_FRAGMENT = /* glsl */`
 // Alpha is how much of the pixel the paper covers.
 const OUTLINE_FRAGMENT = /* glsl */`
 ${FRAGMENT_HEAD}
+varying vec3 vViewPosition;
 void main() {
   ${FRAGMENT_HOLES}
-  gl_FragColor = vec4(clamp(margin / soft + 0.5, 0.0, 1.0));
+  gl_FragColor = vec4(covers);
 }
 `;
 
@@ -780,6 +844,7 @@ export async function createPrint(renderer) {
     }));
     const shadow = outline(), first = outline();
     shadow.layers.set(OUTLINE);
+    shadow.material.defines.FLAT = ''; // a shadow is too soft to show the paper's thickness
     first.material.colorWrite = false;
     first.material.alphaToCoverage = true; // at the edge of a hole, only some of a pixel's samples take the paper's depth
     first.renderOrder = -1;

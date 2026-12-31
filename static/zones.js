@@ -1,7 +1,7 @@
 // Sorts the sheet by how much work it takes to draw, and lists its triangles in that order.
 //   untouched: nothing burnt within reach, so its look needs no burn at all
 //   warm: still whole, but toasted from nearby
-//   burnt: may have holes or char, so its inner layers can show too
+//   burnt: may have holes or char
 //   gone: a hole, or paper that has come loose and is drawn on its own
 // The look never depends on this: every margin is wider than the shader looks, with room for
 // how far the fire gets before the next sorting.
@@ -35,7 +35,7 @@ function widen(from, to, spare, w, h, by) {
 
 /** meshes: the same sheet cut into finer or coarser squares, finest first. Each has nx, ny (squares
  *  across and up), all (the triangles of every layer), layers (where each layer of squares starts:
- *  front, back, inner, inner) and edge (where the cut edge starts, two triangles to a square). */
+ *  front, back) and edge (where the cut edge starts, two triangles to a square). */
 export function createZones(meshes) {
   const index = new Uint32Array(meshes[0].all.length);
   const ends = [0, 0, 0]; // where the triangles of each kind end
@@ -123,7 +123,7 @@ export function createZones(meshes) {
     const { all, layers, edge } = mesh;
     let o = 0;
     for (let k = UNTOUCHED; k <= BURNT; k++) {
-      for (let l = 0; l < (k === BURNT && mesh === meshes[0] ? 4 : 2); l++) { // the inside is too thin to see from afar
+      for (let l = 0; l < 2; l++) {
         for (let q = 0; q < count; q++) {
           if (kind[q] !== k) continue;
           const from = layers[l] + q * 6;
