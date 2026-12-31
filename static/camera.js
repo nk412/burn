@@ -474,6 +474,7 @@ export function createCamera(canvas, scene, fov) {
   /** Blur in pixels, for each unit that 1 / distance is off. */
   const blurScale = () => lensRadius(place.focus) * full.height / (2 * tanHalf(fov));
   const place = { x: 0, y: 0, z: 40, focus: 40 };
+  let exposing = null; // passes when the chip has finished the last exposure of a paused fire
   let count = 0;
   let sharpness = 1; // fraction of full resolution
   let perFrame = 2; // lowered on slow GPUs so the page stays responsive
@@ -692,9 +693,14 @@ export function createCamera(canvas, scene, fov) {
     },
 
     /** Nothing is moving, so keep adding exposures through different points on the
-     *  lens. Their average has a real lens's blur, and clean edges everywhere. */
+     *  lens. Their average has a real lens's blur, and clean edges everywhere.
+     *  Returns false if the graphics chip is still busy with the last one: any more queued up
+     *  would hold back the next movement. */
     refineFire(fire, loose) {
-      if (count >= STILL_SAMPLES) return;
+      if (count >= STILL_SAMPLES) return true;
+      const gl = renderer.getContext();
+      if (exposing && gl.getSyncParameter(exposing, gl.SYNC_STATUS) === gl.UNSIGNALED) return false;
+      gl.deleteSync(exposing);
       sizeFireBuffers();
       const n = count + 0.5;
       const out = Math.sqrt((n * 0.7548776662) % 1), radius = 0.93 * lensRadius(place.focus) * out;
@@ -713,6 +719,9 @@ export function createCamera(canvas, scene, fov) {
       layFire(blurred, full, gas, loose, 0, blurScale() * 0.36);
       addExposure(mixed, full, out * Math.cos(angle), out * Math.sin(angle));
       if (count >= SAMPLES_BEFORE_SHOWING && (count % 4 === 0 || count === STILL_SAMPLES)) show(sum, glareFrom(sum), true);
+      exposing = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      return true;
     },
 
     renderMoving() {
