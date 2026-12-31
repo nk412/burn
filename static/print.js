@@ -7,7 +7,7 @@ import { SheetView, sheetHeight } from './sheet.js';
 import { createRunner } from './simulation.js';
 import { createZones } from './zones.js';
 import { PHONE } from './phone.js';
-import { BEAM } from './beam.js';
+import { BEAM, LAMP } from './beam.js';
 import { OUTLINE } from './layers.js';
 import { withDownload } from './loading.js';
 import { setCredit } from './credit.js';
@@ -927,7 +927,7 @@ export function lightStudio(scene, renderer) {
     scene.add(light);
     lights.push([light, intensity]);
   };
-  softbox(0xfffaf3, 14.5, 28, 40, -44, 36, 46);
+  softbox(0xfffaf3, 14.5, 28, 40, ...LAMP);
   softbox(0xe6eeff, 1.1, 90, 90, 85, -10, 70);
   softbox(0xf2f6ff, 5, 20, 90, 60, 45, -60);
 

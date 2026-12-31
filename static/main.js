@@ -1001,7 +1001,7 @@ async function start() {
   print = await createPrint(camera.renderer);
   print.mesh.visible = false;
   fire = createFire(camera.renderer);
-  wall = createWall(camera.renderer, scene, fire.wallLight, WALL_HALF);
+  wall = createWall(camera.renderer, scene, fire.wallLight, WALL_HALF, print.uniforms.uSurface.value);
   paintWall(document.documentElement.dataset.wall);
   dimStudio(light, night);
   scene.add(print.mesh);
