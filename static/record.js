@@ -2,6 +2,8 @@
 // write one and as WebM where it can't. The picture is copied
 // to a canvas of its own first, because its size can change while a fire runs and a video's
 // can't. Copying every frame also keeps the video going while the fire is paused.
+import { finishVideo } from './finish.js';
+
 const RATE = 60;            // frames a second, at most
 const LONGEST = 2560;       // pixels along the longer side
 const BITS_PER_PIXEL = 0.16; // film grain and fire need far more than most video
@@ -35,16 +37,21 @@ export function createRecorder(view, done) {
     let failed = null;
     mine.ondataavailable = (e) => { if (e.data.size) parts.push(e.data); };
     mine.onerror = (e) => { failed = e.error ?? new Error(); };
-    mine.onstop = () => {
-      if (recorder === mine) recorder = null;
+    mine.onstop = async () => {
       for (const track of stream.getTracks()) track.stop();
+      let problem = null;
       try {
         if (!parts.length) throw failed ?? new Error();
-        save(new Blob(parts, { type: type.split(';')[0] }));
-        done(null);
+        const video = new Blob(parts, { type: type.split(';')[0] });
+        save(await finishVideo(video).catch((error) => {
+          console.warn('The video was saved as recorded, so some players may not show its length.', error);
+          return video;
+        }));
       } catch (error) {
-        done(new Error(error.message || "The recording couldn't be saved."));
+        problem = new Error(error.message || "The recording couldn't be saved.");
       }
+      if (recorder === mine) recorder = null;
+      done(problem);
     };
     recorder = mine;
     copy();
