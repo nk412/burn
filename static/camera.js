@@ -18,18 +18,44 @@ const EXPOSURE = 0.86;
 const GRAIN = 0.025;
 const GRAIN_FRAME = 1000 / 24; // ms that one frame's grain lasts
 const GLARE_LEVELS = 6;
+// Samples in each blur: enough that a blurred point keeps the clear edge of a disc.
+const LENS_TAPS = PHONE ? 72 : 168, FLAME_TAPS = PHONE ? 40 : 90;
 
 const VERTEX = /* glsl */`
 varying vec2 vUv;
 void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }
 `;
 
+// What sets glass apart from a perfect lens, for light through one point of it. through: that point,
+// from the middle of the lens (0) to its rim (1). field: the place in the picture, from its middle.
+// blur: how far the lens spreads that light, in pixels, as what is in focus shows none of this.
+const GLASS = /* glsl */`
+/** The rim bends light a little too far, so discs are brightest there, with a trace of green behind
+ *  the focus and of magenta in front of it. Over the whole lens it adds up to 1. */
+vec3 glassRim(vec2 through, float blur, bool behind) {
+  vec3 extra = smoothstep(3.0, 9.0, blur) * (behind ? vec3(0.75, 1.15, 0.85) : vec3(1.1, 0.7, 1.0));
+  return (1.0 + extra * smoothstep(0.62, 0.95, length(through))) / (1.0 + 0.38 * extra);
+}
+/** Toward the corners the barrel cuts one side off the disc. */
+float glassCut(vec2 through, vec2 field, float blur) {
+  return mix(1.0, max(0.02, 1.0 - smoothstep(0.94, 1.06, length(through + field * 0.62))), smoothstep(3.0, 9.0, blur));
+}
+`;
+
+// Adds one exposure to the average. Alpha counts how much light the barrel let through so far.
 const AVERAGE = /* glsl */`
 varying vec2 vUv;
-uniform sampler2D uNew;
-uniform sampler2D uOld;
-uniform float uWeight;
-void main() { gl_FragColor = mix(texture2D(uOld, vUv), texture2D(uNew, vUv), uWeight); }
+uniform sampler2D uNew, uOld, uDepth;
+uniform bool uFirst;
+uniform vec2 uThrough; // the point on the lens
+uniform float uBlur, uFocus, uAspect;
+${GLASS}
+void main() {
+  vec4 old = uFirst ? vec4(0.0) : texture2D(uOld, vUv);
+  float near = texture2D(uDepth, vUv).a, blur = abs(uFocus - near) * uBlur;
+  float cut = glassCut(uThrough, (vUv - 0.5) * vec2(uAspect, 1.0), blur), total = old.a + cut;
+  gl_FragColor = vec4(mix(old.rgb, texture2D(uNew, vUv).rgb * glassRim(uThrough, blur, near < uFocus), cut / total), total);
+}
 `;
 
 // Based on Khronos PBR Neutral: photo colours stay true and only highlights roll off.
@@ -153,8 +179,9 @@ uniform sampler2D uImage, uGas, uHaze, uBusy;
 uniform vec2 uStep;
 uniform float uBlur, uFocus;
 uniform float uDark; // 0 with the lights on, 1 with them off
+${GLASS}
 ${disc('NEAR', 8)}
-${disc('WIDE', 28)}
+${disc('WIDE', FLAME_TAPS)}
 void main() {
   if (texture2D(uBusy, vUv).r == 0.0) { gl_FragColor = vec4(texture2D(uImage, vUv).rgb, 1.0); return; }
   float l = texture2D(uHaze, vUv - vec2(uStep.x, 0.0)).r, r = texture2D(uHaze, vUv + vec2(uStep.x, 0.0)).r;
@@ -165,11 +192,20 @@ void main() {
   // The distance is averaged over a small patch, or the blur would change from pixel to pixel.
   vec4 where = vec4(0.0);
   for (int i = 0; i < 8; i++) where += texture2D(uHaze, vUv + NEAR[i] * uStep * 1.3) / 8.0;
-  float blur = where.b > 1e-4 ? abs(uFocus - where.g / where.b) * uBlur * 0.28 : 0.0;
-  vec2 e = uStep / 3.0 * clamp(blur, 1.6, 30.0);
+  float near = where.b > 1e-4 ? where.g / where.b : uFocus, blur = clamp(abs(uFocus - near) * uBlur, 3.2, 60.0);
+  bool behind = near < uFocus;
+  vec2 e = uStep / 6.0 * blur, field = (vUv - 0.5) * vec2(uStep.y / uStep.x, 1.0);
   vec4 gas = vec4(0.0);
-  for (int i = 0; i < 28; i++) gas += texture2D(uGas, vUv + WIDE[i] * e);
-  gas /= 28.0;
+  float total = 0.0;
+  for (int i = 0; i < ${FLAME_TAPS}; i++) {
+    vec2 through = behind ? -WIDE[i] : WIDE[i];
+    vec4 light = texture2D(uGas, vUv + WIDE[i] * e);
+    light.rgb *= glassRim(through, blur, behind);
+    float cut = glassCut(through, field, blur);
+    gas += light * cut;
+    total += cut;
+  }
+  gas /= total;
   float sooty = where.a; // it is grey, and dims all colours alike
   // Soot in the flame swallows blue most and red least, so what is behind it turns amber.
   gl_FragColor = vec4(texture2D(uImage, vUv + bend).rgb * pow(vec3(gas.a), mix(vec3(1.0, 1.2, 1.52), vec3(1.0, 1.9, 3.2), uDark)) * sooty + gas.rgb, 1.0);
@@ -218,19 +254,23 @@ varying vec2 vUv;
 uniform sampler2D uImage, uWidest, uNear;
 uniform vec2 uStep;
 uniform float uBlur, uFocus, uWall;
-const int TAPS = 72;
-${disc('DISC', 72)}
+const int TAPS = ${LENS_TAPS};
+${GLASS}
+${disc('DISC', LENS_TAPS)}
 void main() {
   vec4 here = vec4(vec3(0.0), textureLod(uNear, vUv, 0.0).r);
   here.rgb = textureLod(uImage, vUv, here.a > uWall ? 1.0 : 0.0).rgb;
   float reach = min(texture2D(uWidest, vUv).r, 64.0);
   float own = abs(uFocus - here.a) * uBlur;
   if (reach < 0.6) { gl_FragColor = vec4(here.rgb, 0.0); return; }
-  // Wide blurs take colour from smaller copies of the frame, which hides the gaps between taps.
+  // Wide blurs take colour from smaller copies of the frame, which hides the gaps between taps. Copies
+  // any smaller than that would melt the edges of the discs.
   // Every pixel uses the same pattern, or thin bright embers would turn spiky.
-  float level = clamp(log2(reach * 0.30), 0.0, 4.0);
+  float level = clamp(log2(reach * ${(1.7 / Math.sqrt(LENS_TAPS)).toFixed(3)}), 0.0, 4.0);
   vec3 sum = here.rgb;
-  float total = 1.0, spill = 0.0;
+  vec3 total = vec3(1.0);
+  float spill = 0.0;
+  vec2 field = (vUv - 0.5) * vec2(uStep.y / uStep.x, 1.0);
   for (int i = 0; i < TAPS; i++) {
     float r = length(DISC[i]) * reach;
     vec2 at = vUv + DISC[i] * reach * uStep;
@@ -240,8 +280,11 @@ void main() {
     float blur = abs(uFocus - near) * uBlur;
     if (near < here.a) blur = min(blur, own * 1.5); // what lies behind can't spill over
     float reaches = smoothstep(r - 0.75, r + 0.75, blur);
-    sum += mix(sum / total, colour, reaches);
-    total += 1.0;
+    bool behind = near < uFocus;
+    vec2 through = DISC[i] * reach / max(blur, 0.75) * (behind ? -1.0 : 1.0); // the lens turns what lies behind the focus over
+    vec3 weight = glassRim(through, blur, behind) * glassCut(through, field, blur);
+    sum += mix(sum / total, colour, reaches) * weight;
+    total += weight;
     if (near > here.a * 1.01) spill += reaches * smoothstep(4.0, 7.0, blur);
   }
   gl_FragColor = vec4(sum / total, spill / float(TAPS));
@@ -360,7 +403,8 @@ export function createCamera(canvas, scene, fov) {
   const pass = (fragmentShader, uniforms) => new THREE.ShaderMaterial({
     vertexShader: VERTEX, fragmentShader, uniforms, depthTest: false, depthWrite: false,
   });
-  const average = pass(AVERAGE, { uNew: { value: null }, uOld: { value: null }, uWeight: { value: 1 } });
+  const average = pass(AVERAGE, { uNew: { value: null }, uOld: { value: null }, uDepth: { value: null }, uFirst: { value: true },
+    uThrough: { value: new THREE.Vector2() }, uBlur: { value: 0 }, uFocus: { value: 0 }, uAspect: { value: 1 } });
   const combine = pass(COMBINE, { uImage: { value: null }, uGas: { value: null }, uHaze: { value: null }, uBusy: { value: null },
     uStep: { value: new THREE.Vector2() }, uBlur: { value: 0 }, uFocus: { value: 0 }, uDark: { value: 0 } });
   const develop = pass(DEVELOP, { uImage: { value: null }, uGlare: { value: null }, uGlareAmount: { value: 0 }, uSize: { value: new THREE.Vector2() }, uGrainSeed: { value: new THREE.Vector2() }, uExposure: { value: EXPOSURE }, uNight: { value: 0 }, uOpen: { value: 0 }, uBurn: { value: 0 }, uLightsOff: { value: 0 } });
@@ -479,10 +523,18 @@ export function createCamera(canvas, scene, fov) {
     return blur;
   }
 
-  function addExposure(frame) {
-    average.uniforms.uNew.value = frame.texture;
-    average.uniforms.uOld.value = sum.texture;
-    average.uniforms.uWeight.value = 1 / (count + 1);
+  /** Add a frame to the average. scene: the frame that holds its distances. (x, y): the point on the
+   *  lens it was taken through, from -1 to 1. */
+  function addExposure(frame, scene, x, y) {
+    const u = average.uniforms;
+    u.uNew.value = frame.texture;
+    u.uDepth.value = scene.texture;
+    u.uOld.value = sum.texture;
+    u.uFirst.value = count === 0;
+    u.uThrough.value.set(x, y);
+    u.uBlur.value = blurScale();
+    u.uFocus.value = 1 / place.focus;
+    u.uAspect.value = full.width / full.height;
     drawQuad(average, spare);
     [sum, spare] = [spare, sum];
     count++;
@@ -645,7 +697,7 @@ export function createCamera(canvas, scene, fov) {
       if (count >= STILL_SAMPLES) return;
       sizeFireBuffers();
       const n = count + 0.5;
-      const radius = 0.93 * lensRadius(place.focus) * Math.sqrt((n * 0.7548776662) % 1);
+      const out = Math.sqrt((n * 0.7548776662) % 1), radius = 0.93 * lensRadius(place.focus) * out;
       const angle = 2 * Math.PI * ((n * 0.5698402910) % 1);
       const x = radius * Math.cos(angle), y = radius * Math.sin(angle);
       const jx = ((n * 0.8191725134) % 1) - 0.5, jy = ((n * 0.6710436067) % 1) - 0.5;
@@ -659,7 +711,7 @@ export function createCamera(canvas, scene, fov) {
         jitter: (n * 0.6180339887) % 1,
       });
       layFire(blurred, full, gas, loose, 0, blurScale() * 0.36);
-      addExposure(mixed);
+      addExposure(mixed, full, out * Math.cos(angle), out * Math.sin(angle));
       if (count >= SAMPLES_BEFORE_SHOWING && (count % 4 === 0 || count === STILL_SAMPLES)) show(sum, glareFrom(sum), true);
     },
 
@@ -678,11 +730,11 @@ export function createCamera(canvas, scene, fov) {
       for (let i = 0; i < perFrame; i++) {
         // R2 low-discrepancy points, mapped to a disc for the lens.
         const n = count + 0.5;
-        const radius = lensRadius(place.focus) * Math.sqrt((n * 0.7548776662) % 1);
+        const out = Math.sqrt((n * 0.7548776662) % 1), radius = lensRadius(place.focus) * out;
         const angle = 2 * Math.PI * ((n * 0.5698402910) % 1);
         expose(single, radius * Math.cos(angle), radius * Math.sin(angle),
           ((n * 0.8191725134) % 1) - 0.5, ((n * 0.6710436067) % 1) - 0.5);
-        addExposure(single);
+        addExposure(single, single, out * Math.cos(angle), out * Math.sin(angle));
       }
       if (count >= SAMPLES_BEFORE_SHOWING) show(sum, null, true);
     },
