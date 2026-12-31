@@ -298,11 +298,11 @@ uniform float uHide; // 0 to 1, how far the paper hides flames behind it
 uniform float uClose; // 0 from where the whole print shows, up to 1 for a close-up
 uniform vec3 uFace;  // straight out of the side of the print that faces the camera
 layout(location = 0) out vec4 oLight;  // light added, and how much shows through
-layout(location = 1) out vec4 oHaze;   // hot air along the ray, then where the light comes from
+layout(location = 1) out vec4 oHaze;   // hot air along the ray, then where the light comes from, and how much shows through the soot
 const float SKIN = 0.44;
 const float THICK = 0.25;
 const float BEHIND = 0.35;
-const float DAY_DENSITY = 0.46;
+const float DAY_DENSITY = 0.552;
 const float FOLD = 0.03;
 float thick = THICK; // half how wide the skin is, in heat. Narrower close up
 /** How far gas has come loose from the paper. Gas that has just left it stays where it is, or
@@ -369,7 +369,7 @@ void main() {
   // flat does hide what is below it.
   float paper = nearness > 0.0 ? 1.0 / nearness : 1e4;
   oLight = vec4(0.0, 0.0, 0.0, 1.0);
-  oHaze = vec4(0.0);
+  oHaze = vec4(0.0, 0.0, 0.0, 1.0);
   if (far <= near) return;
 
   // Long steps through empty air and short ones through gas, or the steps show as contour lines.
@@ -377,7 +377,7 @@ void main() {
   float len = fine * length(dir);
   float jitter = 0.43 + 0.14 * fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))) + uJitter);
   vec3 light = vec3(0.0);
-  float through = 1.0, haze = 0.0;
+  float through = 1.0, haze = 0.0, soot = 0.0;
   float root = 0.0; // the clear blue foot of the flame
   vec2 where = vec2(0.0); // brightness-weighted 1 / depth, and its weight
   float last = 0.0;
@@ -457,28 +457,35 @@ void main() {
     where += bright * vec2(1.0 / depth, 1.0);
     through *= 1.0 - block;
     haze += gas.x * fade * len * seen;
+    if (depth < paper) soot += smoothstep(0.03, 0.22, gas.x) * smoothstep(0.5, 0.12, gas.y) * (1.0 - hot) * fade * fade * smoothstep(0.0, 0.5, fade) * len * (0.35 + 1.3 * clamp(broad.x + 0.5, 0.0, 1.0));
     depth += fine;
   }
-  // The colours of real flame on film. Thin flame is a red orange, the body of it amber with
-  // hardly any blue, folds are yellow, and only the brightest parts reach cream.
   float level = light.r / 0.95;
   float e = 0.86 * light.r * pow(max(level, 1e-4), 0.6) * (1.0 - 0.3 * uClose);
-  e /= 1.0 + 0.30 * max(0.0, e - 1.0); // hold back the brightest, so folds still show
-  vec3 dark = vec3(e, e * mix(0.11, 0.24, smoothstep(0.1, 1.1, e)) + 0.62 * smoothstep(0.9, 2.9, e),
-    0.012 * e + 0.54 * pow(smoothstep(0.95, 3.0, e), 1.4));
+  // The colours of real flame on film. Thin flame is a red orange, the body of it amber with
+  // hardly any blue, folds are yellow, and only the brightest parts reach cream.
+  float held = e / (1.0 + 0.30 * max(0.0, e - 1.0)); // hold back the brightest, so folds still show
+  vec3 dark = vec3(held, held * mix(0.11, 0.24, smoothstep(0.1, 1.1, held)) + 0.62 * smoothstep(0.9, 2.9, held),
+    0.012 * held + 0.54 * pow(smoothstep(0.95, 3.0, held), 1.4));
   dark *= smoothstep(0.0, 0.6, e); // the edges fade out, with no pale or dark rim
   dark += root * vec3(0.004, 0.008, 0.014) * (1.0 + 0.8 * uClose);
   float darkThrough = mix(1.0, through, smoothstep(0.0, 0.8, e));
   // Against a bright wall the same flame only adds light, and hides next to nothing. Thin flame
-  // hardly shows, and the thick parts are brighter than the wall.
+  // hardly shows, and the thick parts are brighter than the wall, yellow to cream at the heart.
   float d = DAY_DENSITY * pow(max(level, 1e-4), 1.6);
   d /= 1.0 + 0.36 * d;
-  vec3 day = d * mix(vec3(1.0, 0.24, 0.012), vec3(1.0, 0.38, 0.06), smoothstep(0.3, 1.8, d));
+  vec3 veil = d * mix(vec3(1.0, 0.24, 0.012), vec3(1.0, 0.38, 0.06), smoothstep(0.3, 1.8, d));
+  float bright = 2.22 * e / (1.0 + 0.12 * e);
+  vec3 body = vec3(bright, bright * mix(0.21, 0.31, smoothstep(0.4, 3.2, bright)), bright * mix(0.010, 0.135, smoothstep(0.9, 4.0, bright)));
+  vec3 day = mix(veil, body * smoothstep(0.02, 0.75, e), 0.4);
   day += root * vec3(0.004, 0.010, 0.018) * (1.0 + 0.6 * uClose);
   light = mix(day, dark, uDark);
-  through = mix(pow(through, 0.04), darkThrough, uDark);
+  through = mix(mix(1.0, pow(through, 0.02), mix(0.6, 1.0, smoothstep(0.05, 0.7, e))), darkThrough, uDark);
+  // Photo paper is coated with plastic, which burns badly: what leaves the tips is a thin brown soot.
+  float dirty = 1.0 - exp(-0.11 * soot);
+  light += through * dirty * mix(vec3(0.026, 0.023, 0.021), vec3(0.008, 0.005, 0.004), uDark);
   oLight = vec4(light, through);
-  oHaze = vec4(haze, where, 1.0);
+  oHaze = vec4(haze, where, 1.0 - dirty);
 }
 `;
 

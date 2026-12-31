@@ -8,6 +8,7 @@ import { createRunner } from './simulation.js';
 import { createZones } from './zones.js';
 import { PHONE } from './phone.js';
 import { BEAM } from './beam.js';
+import { OUTLINE } from './layers.js';
 import { withDownload } from './loading.js';
 import { setCredit } from './credit.js';
 
@@ -239,7 +240,7 @@ uniform vec2 uDents;  // from 0 to 1, to place them by
 uniform sampler2D uSurface;
 uniform sampler2D uInk;
 uniform sampler2D uBurn;
-uniform sampler2D uSoot;
+uniform sampler2D uSoot, uBrowned;
 uniform sampler2D uLabels;
 uniform vec2 uImageHalf;
 uniform vec2 uHalf;
@@ -253,6 +254,8 @@ uniform float uDark;     // 0 with the lights on, 1 with them off
 uniform float uSpot;     // strength of the beam that picks out the print in the dark
 ${BEAM}uniform mat3 uRoom;       // turns its directions to match the view
 const float FIRELIGHT = 1.6;
+const float SMOOTH = 0.9; // of the browning is an even stain that fades with the heat, the rest is blotchy and close to the char
+const float SPREAD = 1.69; // how far the browning reaches
 const float SOOT_CELL = ${(BLOCK * CELL).toFixed(3)}; // cm
 varying vec2 vSheet;
 varying float vFace;
@@ -294,8 +297,8 @@ float patches(vec2 p) {
 }
 
 // Smooth (B-spline) read of the burn grid, so its cells never show up close.
-vec4 burnAt(vec2 s) {
-  vec2 size = vec2(textureSize(uBurn, 0));
+vec4 smoothAt(sampler2D cells, vec2 s) {
+  vec2 size = vec2(textureSize(cells, 0));
   vec2 p = (s / (2.0 * uHalf) + 0.5) * size - 0.5;
   vec2 f = fract(p), b = floor(p) + 0.5;
   vec2 f2 = f * f, f3 = f2 * f;
@@ -303,9 +306,10 @@ vec4 burnAt(vec2 s) {
   vec2 w3 = f3 / 6.0, w2 = 1.0 - w0 - w1 - w3;
   vec2 a = w0 + w1, c = w2 + w3;
   vec2 lo = (b - 1.0 + w1 / a) / size, hi = (b + 1.0 + w3 / c) / size;
-  return (textureLod(uBurn, lo, 0.0) * a.x + textureLod(uBurn, vec2(hi.x, lo.y), 0.0) * c.x) * a.y
-    + (textureLod(uBurn, vec2(lo.x, hi.y), 0.0) * a.x + textureLod(uBurn, hi, 0.0) * c.x) * c.y;
+  return (textureLod(cells, lo, 0.0) * a.x + textureLod(cells, vec2(hi.x, lo.y), 0.0) * c.x) * a.y
+    + (textureLod(cells, vec2(lo.x, hi.y), 0.0) * a.x + textureLod(cells, hi, 0.0) * c.x) * c.y;
 }
+vec4 burnAt(vec2 s) { return smoothAt(uBurn, s); }
 `;
 
 // Which spots are paper and which are holes.
@@ -328,7 +332,10 @@ burn.b = burnAt(vSheet + ragged.rg * 0.032 + flaky.rg * 0.012).b;
 float heat = burn.r * ${HEAT_RANGE.toFixed(1)};
 float charred = 1.0 - burn.g;
 float solid = burn.b;
-float scorch = min(1.0, burn.a * 2.0);
+float toasted = min(1.0, burn.a * 2.0), scorch = toasted;
+#ifndef UNTOUCHED
+scorch = mix(toasted, smoothAt(uBrowned, vSheet + ragged.rg * 0.010).r, SMOOTH);
+#endif
 float dist = max(0.0, burn.a * 2.0 - 1.0) * ${DIST_RANGE.toFixed(1)}; // cm from sound paper
 float worn = smoothstep(0.25, 0.8, charred);
 
@@ -394,30 +401,73 @@ if (vFace > 0.5 && vFace < 1.5) {
   float credit = texture2D(uCredit, (vec2(-vSheet.x, vSheet.y) - uCreditBox.xy) * uCreditBox.zw).r;
   surface = mix(surface, vec3(0.080, 0.080, 0.077), credit * (0.92 + 0.5 * inkNoise.g));
 }
-// Paper near the burn is toasted too, further out than the fire has reached: tan, then brown.
-float near = 0.0;
+// Paper near the burn is toasted too, further out than the fire has reached: straw, tan, then brown.
+// The heat goes a little further in some places than others, but the stain itself is smooth.
+vec3 blotch = (texture2D(uInk, grainUv * 0.037 + 0.17).rgb - 0.5) * 2.4;
+float brown = 0.0;
 #ifndef UNTOUCHED
-for (int i = 0; i < 8; i++) {
-  float a = float(i) * 2.4 + 0.5, r = 0.16 + 0.115 * float(i);
-  near += (1.0 - burnAt(vSheet + r * vec2(cos(a), sin(a)) + ragged.gb * 0.10).g) * (1.0 - 0.07 * float(i));
+vec2 wander = vec2(cloud(vSheet * 1.3 + 5.0) + 0.5 * cloud(vSheet * 3.9 + 1.0), cloud(vSheet * 1.3 + 19.0) + 0.5 * cloud(vSheet * 3.9 + 31.0)) - 0.75;
+brown = smoothAt(uBrowned, vSheet + wander * 0.07 + ragged.rg * 0.004).r;
+brown = clamp(brown * (1.0 + 0.5 * (wander.x + wander.y) * (1.0 - brown)), 0.0, 1.0) * (isFront ? 1.0 : 0.88);
+#endif
+vec3 unstained = surface;
+// The first heat bleaches the dye a little, leaving a faint pale line ahead of the brown.
+surface = mix(surface, stock * 0.80, 0.05 * smoothstep(0.02, 0.2, brown) * smoothstep(0.55, 0.2, brown));
+// Each bit of heat takes most from the blue and least from the red.
+float heated = brown;
+brown = pow(brown, 1.0 / SPREAD);
+float dose = 2.0 * brown + 2.0 * brown * brown;
+dose *= 1.0 + 0.05 * inkNoise.g + 0.04 * flaky.g;
+surface *= exp(-vec3(0.34, 0.74, 1.42) * dose);
+surface = mix(surface, vec3(0.040, 0.026, 0.018) * (0.7 + 0.6 * smoothstep(0.0, 0.3, surface.g)), smoothstep(1.3, 3.4, dose));
+// Over that a little of a rougher one: yellow, brown, then nearly black, uneven like tea stains.
+{
+  vec3 stained = surface;
+  surface = unstained;
+  float near = 0.0;
+#ifndef UNTOUCHED
+  for (int i = 0; i < 8; i++) {
+    float a = float(i) * 2.4 + 0.5, r = SPREAD * (0.16 + 0.115 * float(i));
+    near += (1.0 - burnAt(vSheet + r * vec2(cos(a), sin(a)) + ragged.gb * 0.10).g) * (1.0 - 0.07 * float(i));
+  }
+#endif
+  near = clamp(near / (isFront ? 3.3 : 2.2) + 0.12 * flaky.g * near + 0.25 * ragged.b * near, 0.0, 1.0);
+  // Heat finds some fibres before others, so browning runs ahead in blotches and lags in between.
+  float uneven = 0.75 * blotch.r + 0.55 * ragged.g + 0.25 * flaky.g, spread = pow(toasted, 1.0 / SPREAD);
+  float tan1 = clamp(spread + uneven * 1.5 * spread * (1.0 - spread) * 2.0, 0.0, 1.2) * (isFront ? 1.0 : 0.88);
+  surface = mix(surface, stock * 0.72, 0.05 * smoothstep(0.02, 0.2, tan1) * smoothstep(0.55, 0.2, tan1));
+  vec3 toast = vec3(0.088, 0.061, 0.042) * (0.55 + 0.9 * dot(surface, vec3(0.3, 0.6, 0.1)));
+  surface = mix(surface * exp(-vec3(0.3, 0.8, 1.7) * tan1), toast, smoothstep(0.05, 0.6, tan1));
+  surface = mix(surface, surface * vec3(0.34, 0.24, 0.18), smoothstep(0.45, 0.95, tan1 + 0.05 * flaky.r));
+  surface *= mix(vec3(1.0), vec3(0.76, 0.57, 0.35), smoothstep(0.0, 0.18, near));
+  surface *= mix(vec3(1.0), vec3(0.50, 0.36, 0.26), smoothstep(0.12, 0.42, near));
+  surface = mix(surface, vec3(0.075, 0.046, 0.029) * (0.7 + 0.6 * dot(surface, vec3(0.33))), smoothstep(0.42, 0.85, near));
+  // Dark freckles where a fibre has caught ahead of the rest.
+  surface *= 1.0 - 0.75 * smoothstep(0.12, 0.5, tan1) * smoothstep(0.52, 0.95, flaky.b + 0.5 * ragged.r);
+  surface = mix(surface, stained, SMOOTH);
+}
+// The picture lies on a skin of plastic. Right by the flame, where the paper is about to catch, that
+// melts, and steam blows blisters in it. Further out the paper only browns.
+float boiled = isFront ? smoothstep(0.59, 0.85, heated) : 0.0, melted = boiled * (1.0 - worn); // char keeps the dry crust of it
+vec2 domes = vec2(0.0);
+#ifndef UNTOUCHED
+if (boiled > 0.02) {
+  float blown = boiled * (1.0 - 0.25 * worn) * (0.80 + 1.157 * smoothstep(0.30, 0.70, cloud(vSheet * 2.6 + 11.0))); // more in some patches than others
+  vec2 bent = vSheet + 0.05 * (vec2(cloud(vSheet * 11.0), cloud(vSheet * 11.0 + 40.0)) - 0.5); // none is quite round
+  for (int s = 0; s < 2; s++) {
+    float size = s == 0 ? 0.23 : 0.095;
+    vec2 q = bent / size + float(s) * 17.0, cell = floor(q);
+    for (int k = 0; k < 9; k++) {
+      vec2 id = cell + vec2(k % 3, k / 3) - 1.0;
+      vec2 d = q - id - 0.5 - 0.7 * (vec2(speckle(id + 11.0), speckle(id + 31.0)) - 0.5);
+      d.x *= 0.8 + 0.5 * speckle(id + 71.0);
+      float r = mix(0.14, 0.66, speckle(id) * speckle(id + 5.0)) * smoothstep(0.0, 0.5, blown - 0.75 * speckle(id + 57.0));
+      float l = dot(d, d) / max(r * r, 1e-4);
+      if (l < 1.0) domes = -d / r * 0.75 * smoothstep(1.0, 0.75, l);
+    }
+  }
 }
 #endif
-near = clamp(near / (isFront ? 3.3 : 2.2) + 0.12 * flaky.g * near + 0.25 * ragged.b * near, 0.0, 1.0);
-// Yellow, then brown, then nearly black, uneven like tea stains.
-// Heat finds some fibres before others, so browning runs ahead in blotches and lags in between.
-vec3 blotch = (texture2D(uInk, grainUv * 0.037 + 0.17).rgb - 0.5) * 2.4;
-float uneven = 0.75 * blotch.r + 0.55 * ragged.g + 0.25 * flaky.g;
-float brown = clamp(scorch + uneven * 1.5 * scorch * (1.0 - scorch) * 2.0, 0.0, 1.2) * (isFront ? 1.0 : 0.88);
-// The first heat bleaches the dye a little, leaving a faint pale line ahead of the brown.
-surface = mix(surface, stock * 0.72, 0.05 * smoothstep(0.02, 0.2, brown) * smoothstep(0.55, 0.2, brown));
-vec3 toast = vec3(0.088, 0.061, 0.042) * (0.55 + 0.9 * dot(surface, vec3(0.3, 0.6, 0.1)));
-surface = mix(surface * exp(-vec3(0.3, 0.8, 1.7) * brown), toast, smoothstep(0.05, 0.6, brown));
-surface = mix(surface, surface * vec3(0.34, 0.24, 0.18), smoothstep(0.45, 0.95, brown + 0.05 * flaky.r));
-surface *= mix(vec3(1.0), vec3(0.76, 0.57, 0.35), smoothstep(0.0, 0.18, near));
-surface *= mix(vec3(1.0), vec3(0.50, 0.36, 0.26), smoothstep(0.12, 0.42, near));
-surface = mix(surface, vec3(0.075, 0.046, 0.029) * (0.7 + 0.6 * dot(surface, vec3(0.33))), smoothstep(0.42, 0.85, near));
-// Dark freckles where a fibre has caught ahead of the rest.
-surface *= 1.0 - 0.75 * smoothstep(0.12, 0.5, brown) * smoothstep(0.52, 0.95, flaky.b + 0.5 * ragged.r);
 // Soot smeared on by flames licking up the sheet, streaked upward and caught on the tooth.
 {
   vec2 at = (vSheet + blotch.gb * vec2(0.16, 0.40) + uHalf) / SOOT_CELL + vec2(1.0, 0.0); // one empty column at the side
@@ -446,7 +496,7 @@ float dusty = worn * smoothstep(0.48, 0.70, patches(vSheet * 2.3 + 3.1)) * smoot
 coal = mix(coal, vec3(0.17, 0.160, 0.150) * max(0.5, 1.0 + 0.6 * flaky.b + 0.5 * inkNoise.g), dusty * 0.7);
 // Wherever paper ends in a hole, fire ate it away: tan, brown, then black, with a ragged line.
 float reached = max(0.0, toHole + 0.10 * ragged.g + 0.045 * flaky.r + 0.05 * blotch.r);
-surface *= mix(vec3(1.0), vec3(0.62, 0.40, 0.20), smoothstep(0.42, 0.16, reached));
+surface *= mix(vec3(1.0), vec3(0.62, 0.40, 0.20), smoothstep(0.492, 0.124, reached));
 surface = mix(surface, vec3(0.075, 0.045, 0.028), smoothstep(0.24, 0.09, reached));
 surface = mix(surface, vec3(0.018, 0.014, 0.012), smoothstep(0.12, 0.03, reached));
 diffuseColor.rgb = mix(surface, coal, smoothstep(0.10, 0.75, charred));
@@ -469,6 +519,7 @@ const FRAGMENT_SURFACE = /* glsl */`
     float face = isFront ? 1.0 : -1.0;
     slope += face * handled(vSheet) / strength;
   }
+  slope += domes * (1.0 - 0.45 * worn) / strength;
   float blister = smoothstep(0.35, 0.95, scorch) * (1.0 - worn);
   vec2 bubble = (texture2D(uSurface, grainUv * 0.21 + 0.13).rg * 2.0 - 1.0) * ${SLOPE_RANGE.toFixed(2)};
   vec2 crackle = (texture2D(uSurface, grainUv * 0.47 + 0.57).rg * 2.0 - 1.0) * ${SLOPE_RANGE.toFixed(2)};
@@ -483,8 +534,8 @@ const FRAGMENT_SURFACE = /* glsl */`
 
 const FRAGMENT_ROUGHNESS = /* glsl */`
 float roughnessFactor = isFront ? mix(0.55, 0.47, coverage) : (isEdge ? 0.95 : 0.68);
-// The plastic coating melts to a sheen just before it chars.
-roughnessFactor = mix(roughnessFactor, 0.45, smoothstep(0.5, 0.95, scorch) * (1.0 - worn) * 0.5);
+// The plastic coating melts to a sheen before it chars.
+roughnessFactor = mix(roughnessFactor, 0.27, min(1.0, melted * 1.19));
 roughnessFactor = mix(roughnessFactor, 0.78 + 0.15 * ash, worn);
 `;
 
@@ -516,6 +567,12 @@ const FRAGMENT_FIRE = /* glsl */`
   float den = nh * nh * (a2 - 1.0) + 1.0;
   float fresnel = 0.04 + 0.96 * pow(1.0 - max(0.0, dot(toEye, h)), 5.0);
   lit += warm * focus * fresnel * a2 / (den * den) * 0.16 * max(0.0, facing) * (1.0 - 0.9 * worn);
+  // Melted plastic is wet and mirrors the flames themselves, each blister at the spot that faces them.
+  if (melted > 0.02) {
+    float toFire = 0.5 + 0.5 * dot(reflect(-toEye, normal), l);
+    float mirror = 0.04 + 0.96 * pow(1.0 - max(0.0, dot(toEye, normal)), 5.0);
+    lit += warm * vec3(1.0, 0.80, 0.55) * melted * mirror * (5.6 * smoothstep(0.90, 0.99, toFire) + 0.7 * toFire * toFire);
+  }
   lit *= open;
   // Light that gets under a curl has bounced off paper, and comes out redder.
   lit += warm * 0.5 * vec3(1.0, 0.55, 0.40) * (1.0 - open.g) * 0.10 * diffuseColor.rgb;
@@ -632,7 +689,6 @@ void main() {
   gl_FragColor = vec4(1.0);
 }
 `;
-export const OUTLINE = 1; // the layer that outlines are on
 
 export async function createPrint(renderer) {
   const anisotropy = renderer.capabilities.getMaxAnisotropy();
@@ -657,6 +713,7 @@ export async function createPrint(renderer) {
     uGrid: { value: new THREE.Vector2(2, 2) },
     uBurn: { value: unburnt },
     uSoot: { value: clean },
+    uBrowned: { value: clean },
     uLabels: { value: null },
     uTime: { value: 0 },
     uLight: { value: one([0, 0, 0, 0]) },
@@ -773,9 +830,10 @@ export async function createPrint(renderer) {
       uniforms.uPos.value = dataTexture(sheet.pos, sheet.gx, sheet.gy, THREE.RGBAFormat, THREE.FloatType);
       uniforms.uLabels.value?.dispose();
       uniforms.uLabels.value = dataTexture(new Uint8Array(sheet.n), sheet.gx, sheet.gy, THREE.RedFormat, THREE.UnsignedByteType);
-      if (uniforms.uBurn.value !== unburnt) { uniforms.uBurn.value.dispose(); uniforms.uSoot.value.dispose(); }
+      if (uniforms.uBurn.value !== unburnt) { uniforms.uBurn.value.dispose(); uniforms.uSoot.value.dispose(); uniforms.uBrowned.value.dispose(); }
       uniforms.uBurn.value = unburnt;
       uniforms.uSoot.value = clean;
+      uniforms.uBrowned.value = clean;
       this.field = null;
       this.tweens = [new Tween(uniforms.uPos.value, sheet.pos)];
       divide(zones.reset());
@@ -787,12 +845,15 @@ export async function createPrint(renderer) {
       uniforms.uBurn.value = dataTexture(field.pixels, field.nx, field.ny, THREE.RGBAFormat, THREE.UnsignedByteType, THREE.LinearFilter);
       this.tweens.push(new Tween(uniforms.uBurn.value, field.pixels));
       uniforms.uSoot.value = dataTexture(field.stain, field.pw, field.ph, THREE.RedFormat, THREE.UnsignedByteType, THREE.LinearFilter);
+      uniforms.uBrowned.value = dataTexture(field.browned, field.nx, field.ny, THREE.RedFormat, THREE.UnsignedByteType, THREE.LinearFilter);
+      this.tweens.push(new Tween(uniforms.uBrowned.value, field.browned));
       zones.watch(field);
     },
 
     upload() {
       uniforms.uBurn.value.needsUpdate = true;
       uniforms.uSoot.value.needsUpdate = true;
+      uniforms.uBrowned.value.needsUpdate = true;
       uniforms.uPos.value.needsUpdate = true;
       divide(zones.update());
     },

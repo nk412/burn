@@ -2,8 +2,9 @@
 // pieces into falling bodies, throws embers and ash, and places the firelight.
 import * as THREE from 'three';
 import { createSmoke } from './smoke.js';
-import { makeNoise } from './burn.js';
+import { makeNoise } from './noise.js';
 import { learn } from './simulation.js';
+import { BACK } from './wall.js';
 
 // Irregular wandering between -1 and 1. Nothing in a fire repeats on a beat.
 const { value } = makeNoise(77);
@@ -297,7 +298,7 @@ export function createBlaze(print, fire, scene) {
       if (!flakes.includes(f) || !found.has(f.id) || f.age === 0) continue; // crumbled to make room, or only just torn off
       const parts = found.get(f.id).sort((a, b) => b.members.length - a.members.length);
       const p = f.mesh.position;
-      if (!parts.length || f.crumbling >= 1 || p.y < -40 || Math.abs(p.x) > 60 || p.z < -10) { drop(f); changed = true; continue; }
+      if (!parts.length || f.crumbling >= 1 || p.y < -40 || Math.abs(p.x) > 60) { drop(f); changed = true; continue; }
       if (parts.length > 1) {
         for (const piece of parts.slice(1)) detach(piece, f);
         focus(f.id, f.sheet, parts[0].members);
@@ -398,6 +399,8 @@ export function createBlaze(print, fire, scene) {
       f.velocity.sub(target);
       f.velocity.divideScalar(1 + GRAVITY * f.velocity.length() / f.fall ** 2 * dt).add(target);
       p.addScaledVector(f.velocity, dt);
+      const back = BACK + 0.4 + 0.5 * f.length * Math.abs(v.copy(f.along).applyQuaternion(f.mesh.quaternion).z); // it can't go through the wall
+      if (p.z < back) { p.z = back; f.velocity.z = Math.max(0, f.velocity.z); }
 
       // The air turns it, harder the faster it falls and the narrower it is. A strip spins about its
       // long side, like a pencil rolling. A wide piece swings to and fro, and now and then goes over.

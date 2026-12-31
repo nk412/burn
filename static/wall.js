@@ -1,7 +1,7 @@
 // The painted wall behind the print, lit softly from the upper left, with the
 // print's own shadow on it and a warm glow while something burns.
 import * as THREE from 'three';
-import { OUTLINE } from './print.js';
+import { OUTLINE } from './layers.js';
 import { BEAM, TOWARD } from './beam.js';
 
 export const BACK = -11; // cm behind the middle of the print, so it can turn without touching
@@ -86,20 +86,21 @@ uniform sampler2D uImage;
 uniform vec2 uStep;
 void main() {
   float sum = 0.0, total = 0.0;
-  for (int i = -8; i <= 8; i++) {
-    float s = float(i) * 0.33, w = exp(-0.5 * s * s);
-    sum += min(1.0, texture2D(uImage, vUv + uStep * s).a * 1e4) * w; // any paper counts fully
+  for (int i = -26; i <= 26; i++) { // close together, or a thin strip would leave a row of stripes
+    float s = float(i) * 0.10, w = exp(-0.5 * s * s);
+    sum += min(1.0, texture2D(uImage, vUv + uStep * s).a * 60.0) * w; // paper is 1. The small prints have 1 / depth there, about 1 / 45
     total += w;
   }
   gl_FragColor = vec4(sum / total);
 }
 `;
-const BLUR_AGAIN = BLUR.replace('min(1.0, texture2D(uImage, vUv + uStep * s).a * 1e4)', 'texture2D(uImage, vUv + uStep * s).a');
+const BLUR_AGAIN = BLUR.replace('min(1.0, texture2D(uImage, vUv + uStep * s).a * 60.0)', 'texture2D(uImage, vUv + uStep * s).a');
 
 /** glow: a map of firelight on the wall, covering glowHalf either side of the middle. */
 export function createWall(renderer, scene, glow, glowHalf) {
   const target = () => new THREE.WebGLRenderTarget(SIZE, SIZE, { type: THREE.HalfFloatType });
   const seen = target(), half = target(), shadow = target();
+  seen.samples = 4; // or the shadow of a thin strip would come and go
   const sun = new THREE.OrthographicCamera(-REACH, REACH, REACH, -REACH, 1, 90);
   sun.position.copy(TOWARD).normalize().multiplyScalar(-45);
   sun.lookAt(0, 0, 0);

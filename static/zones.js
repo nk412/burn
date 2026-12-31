@@ -76,7 +76,7 @@ export function createZones(meshes) {
 
   /** Look at the burn, a block of cells at a time. Paper never recovers, so marks stay. */
   function look() {
-    const { pixels } = field;
+    const { pixels, browned } = field;
     holeBefore.set(hole);
     for (let y = 0; y < h; y++) {
       const j0 = y * BLOCK, j1 = Math.min(field.ny, j0 + BLOCK);
@@ -87,7 +87,7 @@ export function createZones(meshes) {
         let warm = hot[b], burnt = scorched[b], left = 0;
         for (let j = j0; j < j1; j++) {
           for (let p = (j * field.nx + i0) * 4, end = (j * field.nx + i1) * 4; p < end; p += 4) {
-            const t = pixels[p], fuel = pixels[p + 1], c = pixels[p + 2], s = pixels[p + 3];
+            const t = pixels[p], fuel = pixels[p + 1], c = pixels[p + 2], s = Math.max(pixels[p + 3], browned[p >> 2] >> 1);
             if (t > 2 || fuel < 255 || c < 255 || s > 0) warm = 1;
             if (t > 25 || fuel < 255 || c < 255 || s > 90) burnt = 1;
             left |= c;
