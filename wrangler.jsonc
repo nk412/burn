@@ -1,0 +1,11 @@
+// Cloudflare Workers config: the app is a static page, served as-is from static/ (no build step).
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "burnafterviewing",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./static"
+  },
+  // needed for `wrangler preview` (branch preview builds); may stay empty
+  "previews": {}
+}

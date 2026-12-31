@@ -1,0 +1,207 @@
+@font-face {
+  font-family: "Hanken Grotesk";
+  src: url("fonts/hanken-grotesk.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+:root {
+  --void: #57a09f; /* the wall, before it is drawn */
+  --paper: #eceae4;
+  --paper-lit: #fbfaf6;
+  --ink: #17181a;
+  --dim: #b4c6c3;
+  --shade: 8 40 42; /* behind the buttons */
+}
+[data-wall="brick"] { --void: #99472f; --dim: #dcc3ba; --shade: 44 14 6; }
+[data-wall="mustard"] { --void: #b98f2c; --dim: #ddd0ab; --shade: 48 32 4; }
+[data-wall="black"] { --void: #16181f; --dim: #b5b8bf; --shade: 58 61 70; }
+
+* { box-sizing: border-box; margin: 0; }
+
+html, body {
+  height: 100%;
+  overflow: hidden;
+  background: var(--void);
+  color: var(--paper);
+  font: 450 15px/1.45 "Hanken Grotesk", system-ui, sans-serif;
+}
+
+#view {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+  outline: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+#view.turning { cursor: grabbing; }
+#view:focus-visible { box-shadow: inset 0 0 0 2px var(--dim); }
+
+.bar {
+  position: fixed;
+  inset: auto 0 0 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 24px;
+  padding: 24px 28px max(24px, env(safe-area-inset-bottom)) max(28px, env(safe-area-inset-left));
+  pointer-events: none;
+}
+
+.actions { display: flex; align-items: center; gap: 8px; margin-left: auto; pointer-events: auto; }
+
+button {
+  font: inherit;
+  font-weight: 560;
+  padding: 11px 18px;
+  border: 0;
+  border-radius: 1px; /* cut paper, like the print */
+  background: var(--paper);
+  color: var(--ink);
+  cursor: pointer;
+  white-space: nowrap;
+}
+button:hover { background: var(--paper-lit); }
+button:focus-visible { outline: 2px solid var(--paper); outline-offset: 3px; }
+
+.group { display: flex; }
+#pause[data-paused] .to-pause, #pause:not([data-paused]) .to-play { display: none; }
+button[hidden] { display: none !important; }
+.group button, button.icon { display: grid; grid-template-rows: 20px auto; place-items: center; align-content: center; gap: 3px; width: 46px; height: 50px; padding: 0; background: rgb(var(--shade) / .68); color: var(--dim); }
+button.icon:not([aria-pressed]), #pause { color: var(--paper); }
+.group button:hover, button.icon:hover { color: var(--paper-lit); }
+.group button[aria-pressed="true"], .icon[aria-pressed="true"] { color: var(--paper); box-shadow: inset 0 -2px var(--paper); }
+.group svg, .icon svg { width: 16px; height: 16px; fill: currentColor; }
+.icon svg { width: 20px; height: 20px; }
+.group b { font-size: 13px; font-weight: inherit; }
+button span { font-size: 10px; font-weight: 500; line-height: 1; letter-spacing: .01em; }
+#wall .next { fill: var(--next); }
+#record[aria-pressed="true"] .dot { fill: #ff4b2e; }
+#record:disabled { opacity: .5; cursor: default; }
+
+#message {
+  position: fixed;
+  top: 28px;
+  left: 50%;
+  translate: -50% 0;
+  width: max-content;
+  max-width: min(56ch, calc(100vw - 40px));
+  padding: 12px 18px;
+  background: var(--paper);
+  color: var(--ink);
+  border-radius: 1px;
+}
+#message:empty { display: none; }
+
+#drop {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgb(var(--shade) / .8);
+  font-size: 28px;
+  font-weight: 500;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .15s;
+}
+.dropping #drop { opacity: 1; }
+
+/* Covers the page until the first picture is drawn. The browser can keep turning the ring while the
+   page itself is busy, as long as only its transform and opacity are animated. */
+#loading {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--void);
+  transition: opacity .5s;
+}
+#loading.done { opacity: 0; pointer-events: none; }
+#loading svg {
+  width: 56px;
+  height: 56px;
+  fill: none;
+  stroke: rgb(var(--shade) / .25);
+  stroke-width: 3;
+  animation: appear .3s .25s backwards, turn 1.6s linear infinite; /* a quick load shows no ring */
+}
+#loading .arc {
+  stroke: var(--paper);
+  stroke-dasharray: 1;
+  stroke-dashoffset: .94;
+  transition: stroke-dashoffset .3s;
+}
+@keyframes appear { from { opacity: 0; } }
+@keyframes turn { to { transform: rotate(1turn); } }
+@keyframes pulse { 50% { opacity: .5; } }
+
+/* A button lies over each small print. The print itself is drawn in the picture. */
+#tray { position: fixed; inset: 0; pointer-events: none; }
+#tray[hidden] { display: none; }
+#tray button { position: absolute; padding: 0; background: none; pointer-events: auto; }
+#tray button:focus-visible { outline: 2px solid var(--paper); outline-offset: 6px; }
+
+.hint { animation: hint 2.2s ease-in-out; }
+@keyframes hint {
+  30%, 70% { box-shadow: 0 0 0 1px #ffb45e, 0 0 18px 3px #ff8a2b; color: #ffcf96; }
+}
+
+#stats {
+  position: fixed;
+  top: calc(6px + env(safe-area-inset-top));
+  right: calc(64px + env(safe-area-inset-right)); /* clear of the About button */
+  color: var(--paper);
+  font-size: 10px;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  white-space: pre;
+  text-shadow: 0 0 3px rgb(0 0 0 / .7);
+  opacity: .8;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#about { position: fixed; top: calc(8px + env(safe-area-inset-top)); right: calc(8px + env(safe-area-inset-right)); }
+
+/* Dark glass, like the buttons. */
+#note {
+  width: min(340px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 1px;
+  background: rgb(var(--shade) / .74);
+  -webkit-backdrop-filter: blur(7px);
+  backdrop-filter: blur(7px);
+  color: var(--paper-lit);
+}
+#note::backdrop { background: none; }
+#note > div { padding: 24px 26px; }
+#note p { margin-bottom: 10px; }
+#note a { display: inline-block; padding: 8px 0; color: inherit; font-weight: 600; text-underline-offset: 3px; }
+#note a:focus-visible { outline: 2px solid var(--paper); outline-offset: 3px; }
+
+@media (max-width: 640px) {
+  .bar { flex-direction: column; align-items: stretch; gap: 14px; padding: 18px 10px; }
+  .actions { gap: 6px; margin: 0; justify-content: center; flex-wrap: wrap; }
+  .group button, button.icon { width: 44px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+  #loading svg { animation: pulse 2.4s ease-in-out infinite; }
+}
+
+/* A burning print is worth watching without buttons over it. */
+.bar { transition: opacity .6s; }
+.watching .bar { opacity: 0; }
+.watching .actions { pointer-events: none; }
+.watching #view { cursor: none; }
