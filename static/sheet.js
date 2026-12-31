@@ -25,6 +25,8 @@ const TEAR = 1.35;     // stretch that snaps char
 const CURL = 5.2;      // 1/cm, how tightly char rolls up
 const AHEAD = 1.9;     // cm, how far ahead of the burn the paper dries out and buckles
 const BUCKLE = 0.62;   // cm, how high the buckles rise
+const APART = 0.15;    // cm between two layers that touch, enough that neither slips between the other's particles
+const BESIDE = 3;      // particles this near each other on the sheet never count as touching
 const LIFT = 0.45;     // cm, how far the drying side pulls the sheet toward the image side
 
 /** What the page itself needs to know of a sheet: where its particles are and how burnt. */
@@ -374,6 +376,7 @@ export class Sheet extends SheetView {
     }
 
     this.gather();
+    this.findTouching();
     // Worked out in a copy of double precision, as changing back and forth at every step takes longer.
     const work = this.work ??= new Float64Array(pos.length);
     const { from, to } = this;
@@ -382,6 +385,7 @@ export class Sheet extends SheetView {
       this.solveLinks();
       this.solveCurl();
       this.solveHold();
+      this.solveTouching();
     }
     for (let p = from * 4; p < to * 4; p++) pos[p] = work[p];
     this.followGhosts();
@@ -523,6 +527,56 @@ export class Sheet extends SheetView {
       pos[b] += x * 0.6667; pos[b + 1] += y * 0.6667; pos[b + 2] += z * 0.6667;
       pos[a] -= x * 0.3333; pos[a + 1] -= y * 0.3333; pos[a + 2] -= z * 0.3333;
       pos[c] -= x * 0.3333; pos[c + 1] -= y * 0.3333; pos[c + 2] -= z * 0.3333;
+    }
+  }
+
+  /** List loose paper that has curled up against the sheet, or against itself. */
+  findTouching() {
+    const { n, gx, pos, soft, solid, nearby } = this;
+    const reach = APART * 1.4, across = 1 / reach; // a little more than touching, as things move within a step
+    const first = this.first ??= new Int32Array(4096), next = this.next ??= new Int32Array(n);
+    const touching = this.touching ??= [];
+    first.fill(-1);
+    touching.length = 0;
+    const box = (x, y, z) => (Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(z, 83492791)) & 4095;
+    for (let q = 0; q < nearby.length; q++) {
+      const k = nearby[q];
+      if (solid[k] < 0.1) continue;
+      const at = box(Math.floor(pos[k * 4] * across), Math.floor(pos[k * 4 + 1] * across), Math.floor(pos[k * 4 + 2] * across));
+      next[k] = first[at];
+      first[at] = k;
+    }
+    const near2 = reach * reach;
+    for (const k of this.list) {
+      if (soft[k] < 0.3 || solid[k] < 0.1) continue;
+      const px = pos[k * 4], py = pos[k * 4 + 1], pz = pos[k * 4 + 2], i = k % gx, j = (k - i) / gx;
+      const bx = Math.floor(px * across), by = Math.floor(py * across), bz = Math.floor(pz * across);
+      for (let c = 0; c < 27; c++) {
+        const ax = bx + c % 3 - 1, ay = by + Math.floor(c / 3) % 3 - 1, az = bz + Math.floor(c / 9) - 1;
+        for (let m = first[box(ax, ay, az)]; m >= 0; m = next[m]) {
+          if (m >= k && soft[m] >= 0.3) continue; // each pair once
+          const x = pos[m * 4], y = pos[m * 4 + 1], z = pos[m * 4 + 2];
+          if ((x - px) ** 2 + (y - py) ** 2 + (z - pz) ** 2 > near2) continue;
+          if (Math.floor(x * across) !== ax || Math.floor(y * across) !== ay || Math.floor(z * across) !== az) continue; // another box on the same list
+          const a = m % gx, b = (m - a) / gx;
+          if (Math.abs(a - i) < BESIDE && Math.abs(b - j) < BESIDE) continue;
+          touching.push(k, m);
+        }
+      }
+    }
+  }
+
+  solveTouching() {
+    const { work: pos, touching, soft } = this;
+    for (let s = 0; s < touching.length; s += 2) {
+      const k = touching[s], m = touching[s + 1], p = k * 4, q = m * 4;
+      const x = pos[p] - pos[q], y = pos[p + 1] - pos[q + 1], z = pos[p + 2] - pos[q + 2];
+      const d2 = x * x + y * y + z * z;
+      if (d2 >= APART * APART) continue;
+      const d = Math.sqrt(d2) + 1e-6, mine = soft[k], other = soft[m] < 0.05 ? 0 : soft[m]; // sound paper stands firm
+      const f = (APART - d) / d / (mine + other), a = f * mine, b = f * other;
+      pos[p] += x * a; pos[p + 1] += y * a; pos[p + 2] += z * a;
+      pos[q] -= x * b; pos[q + 1] -= y * b; pos[q + 2] -= z * b;
     }
   }
 
