@@ -198,6 +198,7 @@ void main() {
 `;
 // Smoothed edges mix the paper's distance with the void's. Snap them to the nearer
 // one, or the blur mistakes a clean edge for something far out of focus.
+// Curled char lies close to the paper behind it, so even 1% apart counts as two things.
 const NEAREST = /* glsl */`
 varying vec2 vUv;
 uniform sampler2D uImage;
@@ -207,7 +208,7 @@ void main() {
   if (here > 0.0) {
     for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) most = max(most, textureLod(uImage, vUv + vec2(i, j) * uStep, 0.0).a);
   }
-  gl_FragColor = vec4(most > here * 1.05 ? most : here, 0.0, 0.0, 1.0);
+  gl_FragColor = vec4(most > here * 1.01 ? most : here, 0.0, 0.0, 1.0);
 }
 `;
 // Runs at half size. Alpha of the result is how much blur spills over each spot

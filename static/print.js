@@ -17,6 +17,7 @@ export const BORDER = 0.45;         // white margin around the image
 const THICKNESS = 0.026;     // resin-coated photo paper
 const GRAIN_TILE_CM = 5;     // must match TILE_MM in tools/make_textures.py
 const SLOPE_RANGE = 0.5;     // must match tools/make_textures.py
+const PULL_RANGE = 6;        // the most stretch the texture can hold
 
 /** Outer half-size of the sheet for an image with this aspect ratio (w / h). */
 export function sheetHalfSize(aspect) {
@@ -109,6 +110,19 @@ function dataTexture(data, w, h, format, type, filter = THREE.NearestFilter) {
   return t;
 }
 
+/** How far the paper is stretched at each particle, as a texture: 1 is its own size.
+ *  list: the particles to measure, or all of them. */
+function measurePull(pos, { gx, gy, dx, dy }, out, list = null) {
+  const between = (a, b) => Math.sqrt((pos[a] - pos[b]) ** 2 + (pos[a + 1] - pos[b + 1]) ** 2 + (pos[a + 2] - pos[b + 2]) ** 2);
+  for (let q = 0, count = list ? list.length : gx * gy; q < count; q++) {
+    const k = list ? list[q] : q, i = k % gx, j = (k - i) / gx;
+    const left = i > 0 ? 1 : 0, right = i < gx - 1 ? 1 : 0, down = j > 0 ? 1 : 0, up = j < gy - 1 ? 1 : 0;
+    const x = between((k + right) * 4, (k - left) * 4) / ((left + right) * dx);
+    const y = between((k + up * gx) * 4, (k - down * gx) * 4) / ((down + up) * dy);
+    out[k] = Math.min(255, Math.sqrt((x * x + y * y) / 2) * 255 / PULL_RANGE);
+  }
+}
+
 /** Shows a simulated array as a texture, at any moment between its last two steps. */
 class Tween {
   constructor(texture, live) {
@@ -168,7 +182,6 @@ uniform vec2 uGrid;
 varying vec2 vSheet;
 varying float vFace;
 varying vec3 vAcross;
-varying float vStretch;
 varying float vCover;
 
 vec4 particle(ivec2 c) {
@@ -210,7 +223,6 @@ for (int j = 0; j < 4; j++) {
 vec2 perCm = (uGrid - 1.0) / (2.0 * uHalf);
 across3 *= perCm.x;
 along3 *= perCm.y;
-vStretch = max(length(across3), length(along3));
 vec3 facing = normalize(cross(across3, along3) + vec3(0.0, 0.0, 1e-6));
 vec3 objectNormal = normal.x * normalize(across3) + normal.y * normalize(along3) + normal.z * facing;
 vAcross = normalMatrix * across3;
@@ -242,6 +254,7 @@ uniform sampler2D uInk;
 uniform sampler2D uBurn;
 uniform sampler2D uSoot, uBrowned;
 uniform sampler2D uLabels;
+uniform sampler2D uPull;
 uniform vec2 uImageHalf;
 uniform vec2 uHalf;
 uniform vec2 uGrid;
@@ -260,7 +273,6 @@ const float SOOT_CELL = ${(BLOCK * CELL).toFixed(3)}; // cm
 varying vec2 vSheet;
 varying float vFace;
 varying vec3 vAcross;
-varying float vStretch;
 varying float vCover;
 
 /** The slope left by handling: on some prints a corner once bent back, and a few small dents. */
@@ -310,6 +322,8 @@ vec4 smoothAt(sampler2D cells, vec2 s) {
     + (textureLod(cells, vec2(lo.x, hi.y), 0.0) * a.x + textureLod(cells, hi, 0.0) * c.x) * c.y;
 }
 vec4 burnAt(vec2 s) { return smoothAt(uBurn, s); }
+/** How far the paper is stretched. Its particles sit on the sheet's rim, where the cells of the burn lie inside it. */
+float pullAt(vec2 s) { return smoothAt(uPull, s * (uGrid - 1.0) / uGrid).r * ${PULL_RANGE.toFixed(1)}; }
 `;
 
 // Which spots are paper and which are holes.
@@ -324,10 +338,14 @@ vec3 ragged = (texture2D(uInk, grainUv * 0.11 + 0.37).rgb - 0.5) * 2.4;
 vec3 flaky = (texture2D(uInk, grainUv * 0.43 + 0.71).rgb - 0.5) * 2.4;
 #ifdef UNTOUCHED
 const vec4 burn = vec4(0.0, 1.0, 1.0, 0.0);
+const float pulled = 1.0, steady = 1.0;
 #else
 vec4 burn = burnAt(vSheet + ragged.rg * 0.010);
+// Stretched char would draw the noise out into a comb, so there the edge has none.
+float pulled = burn.g < 0.75 ? pullAt(vSheet) : 1.0;
+float steady = 1.0 - smoothstep(1.0, 1.45, pulled);
 // Tears are rougher than the soft line where browning starts.
-burn.b = burnAt(vSheet + ragged.rg * 0.032 + flaky.rg * 0.012).b;
+burn.b = burnAt(vSheet + (ragged.rg * 0.032 + flaky.rg * 0.012) * steady).b;
 #endif
 float heat = burn.r * ${HEAT_RANGE.toFixed(1)};
 float charred = 1.0 - burn.g;
@@ -345,21 +363,27 @@ float worn = smoothstep(0.25, 0.8, charred);
 float label = texelFetch(uLabels, ivec2(clamp((vSheet / (2.0 * uHalf) + 0.5) * (uGrid - 1.0) + 0.5, vec2(0.0), uGrid - 1.0)), 0).r;
 if (abs(label * 255.0 - uId) > 0.5) discard;
 #endif
-float eaten = 0.30 + worn * (0.14 + 0.10 * clamp(ragged.b + 0.5, 0.0, 1.0) + 0.08 * clamp(flaky.b + 0.5, 0.0, 1.0));
-eaten += worn * smoothstep(2.6, 3.8, vStretch) * 0.9;
+float eaten = 0.30 + worn * (0.14 + mix(0.09, 0.10 * clamp(ragged.b + 0.5, 0.0, 1.0) + 0.08 * clamp(flaky.b + 0.5, 0.0, 1.0), steady));
+eaten += worn * smoothstep(1.45, 2.45, pulled) * 0.9;
 eaten += 1.1 * smoothstep(0.0, 0.16, uCrumble * 1.2 - clamp(0.5 + 0.34 * ragged.g + 0.30 * flaky.r, 0.04, 1.0));
+// How much of the pixel is paper. Cutting whole pixels out would leave every hole with a stepped edge.
+float margin = solid - eaten, soft = clamp(fwidth(margin), 1e-4, 0.8);
 // A hairline crack shows the dark inside of the char. Only wider gaps open onto the wall.
 bool crack = false;
 #ifndef WHOLE
-if (solid < eaten) {
+if (margin < 0.5 * soft) {
   float shut = 0.0;
   for (int i = 0; i < 4; i++) {
     float a = float(i) * 0.7854 + 0.3;
     vec2 r = 0.12 * vec2(cos(a), sin(a));
     shut += min(step(0.5, burnAt(vSheet + r).b), step(0.5, burnAt(vSheet - r).b));
   }
-  if (shut < 0.5 || uCrumble > 0.0 || vStretch > 2.4) discard; // char pulled apart is torn, not cracked
-  crack = true;
+  if (shut < 0.5 || uCrumble > 0.0 || pulled > 1.36) { // char pulled apart is torn, not cracked
+    if (margin < -0.5 * soft) discard;
+  } else {
+    crack = margin < 0.0;
+    margin = soft;
+  }
 }
 if (isInside && charred < 0.02 && scorch < 0.9) discard;
 #endif
@@ -682,11 +706,12 @@ const SOFTBOX_FRAGMENT = /* glsl */`
 `;
 
 // The wall only needs to know where there is paper, so its shadow is drawn from a plain outline, holes and all.
+// Alpha is how much of the pixel the paper covers.
 const OUTLINE_FRAGMENT = /* glsl */`
 ${FRAGMENT_HEAD}
 void main() {
   ${FRAGMENT_HOLES}
-  gl_FragColor = vec4(1.0);
+  gl_FragColor = vec4(clamp(margin / soft + 0.5, 0.0, 1.0));
 }
 `;
 
@@ -756,6 +781,7 @@ export async function createPrint(renderer) {
     const shadow = outline(), first = outline();
     shadow.layers.set(OUTLINE);
     first.material.colorWrite = false;
+    first.material.alphaToCoverage = true; // at the edge of a hole, only some of a pixel's samples take the paper's depth
     first.renderOrder = -1;
     for (const m of [shadow, first]) {
       m.frustumCulled = m.matrixAutoUpdate = false;
@@ -765,7 +791,7 @@ export async function createPrint(renderer) {
     return mesh;
   }
 
-  const uniforms = { ...shared, uPos: { value: null }, uId: { value: 0 }, uAsh: { value: 0 }, uCrumble: { value: 0 }, uCool: { value: 0 } };
+  const uniforms = { ...shared, uPos: { value: null }, uPull: { value: null }, uId: { value: 0 }, uAsh: { value: 0 }, uCrumble: { value: 0 }, uCool: { value: 0 } };
   const geometry = sheetGeometry();
   const { zones, meshes } = geometry.userData;
   let cut = meshes[0];
@@ -828,6 +854,9 @@ export async function createPrint(renderer) {
       uniforms.uGrid.value.set(sheet.gx, sheet.gy);
       uniforms.uPos.value?.dispose();
       uniforms.uPos.value = dataTexture(sheet.pos, sheet.gx, sheet.gy, THREE.RGBAFormat, THREE.FloatType);
+      const pull = this.pull = new Uint8Array(sheet.n);
+      uniforms.uPull.value?.dispose();
+      uniforms.uPull.value = dataTexture(pull, sheet.gx, sheet.gy, THREE.RedFormat, THREE.UnsignedByteType, THREE.LinearFilter);
       uniforms.uLabels.value?.dispose();
       uniforms.uLabels.value = dataTexture(new Uint8Array(sheet.n), sheet.gx, sheet.gy, THREE.RedFormat, THREE.UnsignedByteType);
       if (uniforms.uBurn.value !== unburnt) { uniforms.uBurn.value.dispose(); uniforms.uSoot.value.dispose(); uniforms.uBrowned.value.dispose(); }
@@ -835,7 +864,7 @@ export async function createPrint(renderer) {
       uniforms.uSoot.value = clean;
       uniforms.uBrowned.value = clean;
       this.field = null;
-      this.tweens = [new Tween(uniforms.uPos.value, sheet.pos)];
+      this.tweens = [new Tween(uniforms.uPos.value, sheet.pos), new Tween(uniforms.uPull.value, pull)];
       divide(zones.reset());
     },
 
@@ -851,6 +880,8 @@ export async function createPrint(renderer) {
     },
 
     upload() {
+      measurePull(this.sheet.pos, this.sheet, this.pull);
+      uniforms.uPull.value.needsUpdate = true;
       uniforms.uBurn.value.needsUpdate = true;
       uniforms.uSoot.value.needsUpdate = true;
       uniforms.uBrowned.value.needsUpdate = true;
@@ -878,7 +909,7 @@ export async function createPrint(renderer) {
 
     /** A torn-off piece: the same sheet, showing only its own particles. */
     makePiece(pos, id, members) {
-      const { gx, gy, n } = this.sheet;
+      const { sheet } = this, { gx, gy, n } = sheet;
       const near = new Uint8Array(n);
       for (const k of members) {
         for (let j = -2; j <= 2; j++) {
@@ -897,15 +928,24 @@ export async function createPrint(renderer) {
       const g = new THREE.BufferGeometry();
       for (const name of ['position', 'normal', 'face']) g.setAttribute(name, geometry.attributes[name]);
       g.setIndex(index);
-      const own = { ...shared, uPos: { value: dataTexture(pos, gx, gy, THREE.RGBAFormat, THREE.FloatType) }, uId: { value: id }, uAsh: { value: 0 }, uCrumble: { value: 0 }, uCool: { value: 0 } };
+      const pull = new Uint8Array(n), around = [];
+      for (let k = 0; k < n; k++) if (near[k]) around.push(k);
+      const own = { ...shared, uPos: { value: dataTexture(pos, gx, gy, THREE.RGBAFormat, THREE.FloatType) },
+        uPull: { value: dataTexture(pull, gx, gy, THREE.RedFormat, THREE.UnsignedByteType, THREE.LinearFilter) }, uId: { value: id }, uAsh: { value: 0 }, uCrumble: { value: 0 }, uCool: { value: 0 } };
       const piece = paper(g, own);
       piece.userData.uniforms = own;
-      piece.userData.tween = new Tween(own.uPos.value, pos);
+      piece.userData.tweens = [new Tween(own.uPos.value, pos), new Tween(own.uPull.value, pull)];
+      /** Call when its particles have moved. */
+      piece.userData.upload = () => {
+        measurePull(pos, sheet, pull, around);
+        own.uPos.value.needsUpdate = own.uPull.value.needsUpdate = true;
+      };
       return piece;
     },
 
     disposePiece(piece) {
       piece.userData.uniforms.uPos.value.dispose();
+      piece.userData.uniforms.uPull.value.dispose();
       piece.material.dispose();
       for (const outline of piece.children) outline.material.dispose();
       // Its geometry shares buffers with the print, so only the index is its own.
