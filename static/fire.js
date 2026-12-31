@@ -481,7 +481,7 @@ void main() {
   day += root * vec3(0.004, 0.010, 0.018) * (1.0 + 0.6 * uClose);
   light = mix(day, dark, uDark);
   through = mix(mix(1.0, pow(through, 0.02), mix(0.6, 1.0, smoothstep(0.05, 0.7, e))), darkThrough, uDark);
-  // Photo paper is coated with plastic, which burns badly: what leaves the tips is a thin brown soot.
+  // Photo paper is coated with plastic, which burns badly: what leaves the tips is a thin dark soot.
   float dirty = 1.0 - exp(-0.11 * soot);
   light += through * dirty * mix(vec3(0.026, 0.023, 0.021), vec3(0.008, 0.005, 0.004), uDark);
   oLight = vec4(light, through);

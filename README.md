@@ -25,8 +25,8 @@ Built over a day by driving Opus 5.6. Over a dozen stock videos of burning paper
 - **Bending**: paper buckles as it dries, goes limp as it scorches, and curls up as it chars.
 - **Tearing**: burnt paper gives way, and loose pieces spin and drift down, still burning.
 - **Smouldering**: a thin glow crawls along the burnt edge and fades out unevenly.
-- **Embers and ash** lift off in the draught. Fallen pieces turn pale and crumble.
-- **Smoke** rises in thin, folding wisps from the glowing edge, and thin brown soot from the tips of the flames.
+- **Embers and ash** lift off in the draught. Falling pieces turn pale and crumble.
+- **Smoke** rises in thin, folding wisps from the glowing edge, and thin dark soot from the tips of the flames.
 - **Firelight** comes from the flames themselves. It flickers on the paper and the wall, and the print casts a shadow.
 - **The camera** has depth of field, glare, heat haze and film grain.
 
