@@ -1,5 +1,6 @@
 // The small print on the back of a sample that says who made it.
 import * as THREE from 'three';
+import { kept } from './loading.js';
 
 const SIZE = 0.41, LINE = 0.60; // cm: the letters, and from one line to the next
 const MARGIN = 0.72;            // cm from the paper's edges
@@ -9,7 +10,8 @@ const DETAIL = 200;             // pixels per cm
 let font;
 /** Fetch the lettering. Without it the browser's own does. */
 export function loadLettering() {
-  font ??= new FontFace('Space Mono', `url(${new URL('fonts/space-mono.woff2', import.meta.url)})`).load()
+  font ??= kept('fonts/space-mono.woff2').then((file) => file.arrayBuffer())
+    .then((data) => new FontFace('Space Mono', data).load())
     .then((face) => document.fonts.add(face), () => { font = null; });
   return font;
 }

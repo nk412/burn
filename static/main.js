@@ -12,7 +12,7 @@ import { createTray, smallPrint } from './tray.js';
 import { loadLettering } from './credit.js';
 import { createRecorder, takePhoto } from './record.js';
 import { createStats } from './stats.js';
-import { CARD, endLoading, failed, withDownload } from './loading.js';
+import { CARD, endLoading, extrasHere, failed, kept, withDownload } from './loading.js';
 import { PHONE, PHONE_FRAME, PHONE_SHARP, PHONE_PATIENCE } from './phone.js';
 
 const canvas = document.getElementById('view');
@@ -835,37 +835,41 @@ const showCard = () => show(async () => (card = await withDownload(CARD, (addres
 
 // ---------- The prints to choose from ----------
 
-const BLANK = 'blank';
+const BLANK = 'samples/blank.png';
+const PATIENCE = 1500; // ms to wait for samples that are late, before dealing the others
 // Each with its name and, for the back of the print, whose work it is.
 const SAMPLES = [
   ['samples/raised-hands.jpg', 'Raised hands', ['Photo by Nahid Hatami', 'Unsplash']],
   ['samples/incense.jpg', 'Incense drying', ['Photo by Azim Khan Ronnie', 'Unsplash']],
   ['samples/two-women.jpg', 'Two women', ['Illustration by Fabian Künzel-Zeller', 'Unsplash']],
+  [BLANK, 'Your own photo. It stays on your device.'],
 ];
 let own = null;        // the last photo of the visitor's own
 let lastKey = null;    // what was on the print before
-let samples = null;    // a promise of the small prints
+const making = new Map(); // promises of the small prints
+const samples = new Map(); // those that are ready
+let dealt = 0;         // the request that dealt the prints now on the wall
 
 async function sampleItem([url, label, credit]) {
-  const lettering = credit && loadLettering();
-  const answer = await fetch(url);
-  if (!answer.ok) throw new Error();
-  const small = await createImageBitmap(await answer.blob(), { resizeHeight: 1000, resizeQuality: 'high' });
-  const item = { key: url, label, credit, ...smallPrint(small), load: () => loadImage(url, camera.maxTextureSize) };
+  if (credit) loadLettering();
+  const file = await kept(url);
+  const small = await createImageBitmap(file, { resizeHeight: 1000, resizeQuality: 'high' });
+  samples.set(url, { key: url, label, credit, ...smallPrint(small), load: () => loadImage(file, camera.maxTextureSize) });
   small.close();
-  await lettering;
-  return item;
 }
 
-/** Any that can't be fetched are left out. */
+/** Make the small prints. Ends when each is ready or has failed, and those are tried again next time. */
 function loadSamples() {
-  samples ??= Promise.allSettled([...SAMPLES, ['samples/blank.png', 'Your own photo. It stays on your device.']].map(sampleItem)).then((all) => {
-    const items = all.filter((one) => one.status === 'fulfilled').map((one) => one.value);
-    for (const item of items) if (item.key === 'samples/blank.png') item.key = BLANK;
-    if (items.length < all.length) samples = null; // try again next time
-    return items;
-  });
-  return samples;
+  return Promise.allSettled(SAMPLES.map((sample) => {
+    const [url] = sample;
+    if (!making.has(url)) {
+      making.set(url, sampleItem(sample).catch((error) => {
+        making.delete(url);
+        throw error;
+      }));
+    }
+    return making.get(url);
+  }));
 }
 
 /** What shows at the small prints, in cm, and how many pixels a cm is. */
@@ -892,8 +896,15 @@ async function openTray() {
 
 /** Deal out the prints, starting with the one that just burnt. */
 async function deal(mine) {
-  const ready = await loadSamples();
+  dealt = mine;
+  const all = loadSamples();
+  await Promise.race([all, new Promise((done) => setTimeout(done, PATIENCE))]);
   if (mine !== request) return;
+  const ready = SAMPLES.flatMap(([url]) => samples.get(url) ?? []);
+  if (ready.length < SAMPLES.length) {
+    if (!ready.length) say('Waiting for the samples. Check your connection.');
+    all.then(() => { if (mine === request && samples.size > ready.length) deal(mine); });
+  }
   const blank = ready.filter((item) => item.key === BLANK);
   const items = [...(own ? [own] : []), ...ready.filter((item) => item.key !== BLANK)];
   items.sort((a, b) => (b.key === lastKey) - (a.key === lastKey));
@@ -969,6 +980,7 @@ addEventListener('drop', (e) => {
   setDropping(false);
   showFile(e.dataTransfer.files[0]);
 });
+addEventListener('online', () => { if (tray?.open && dealt === request && samples.size < SAMPLES.length) deal(request); });
 addEventListener('paste', (e) => showFile(e.clipboardData?.files[0]));
 
 // ---------- Start ----------
@@ -1005,6 +1017,7 @@ async function start() {
   canvas.addEventListener('webglcontextrestored', () => { dirty = true; });
 
   tray = createTray(scene, document.getElementById('tray'), { still: calm, onPick: (item) => choose(item) });
+  await extrasHere();
   await showCard();
   setTimeout(loadSamples, 2500); // once the card has settled
   requestAnimationFrame((time) => {

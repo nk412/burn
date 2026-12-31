@@ -112,8 +112,7 @@ button span { font-size: 10px; font-weight: 500; line-height: 1; letter-spacing:
 }
 .dropping #drop { opacity: 1; }
 
-/* Covers the page until the first picture is drawn. The browser can keep turning the ring while the
-   page itself is busy, as long as only its transform and opacity are animated. */
+/* Covers the page until the first picture is drawn. The ring fills from the top. */
 #loading {
   position: fixed;
   inset: 0;
@@ -129,17 +128,16 @@ button span { font-size: 10px; font-weight: 500; line-height: 1; letter-spacing:
   fill: none;
   stroke: rgb(var(--shade) / .25);
   stroke-width: 3;
-  animation: appear .3s .25s backwards, turn 1.6s linear infinite; /* a quick load shows no ring */
+  rotate: -90deg;
+  animation: appear .3s .25s backwards; /* a quick load shows no ring */
 }
 #loading .arc {
   stroke: var(--paper);
   stroke-dasharray: 1;
-  stroke-dashoffset: .94;
+  stroke-dashoffset: 1;
   transition: stroke-dashoffset .3s;
 }
 @keyframes appear { from { opacity: 0; } }
-@keyframes turn { to { transform: rotate(1turn); } }
-@keyframes pulse { 50% { opacity: .5; } }
 
 /* A button lies over each small print. The print itself is drawn in the picture. */
 #tray { position: fixed; inset: 0; pointer-events: none; }
@@ -197,7 +195,6 @@ button span { font-size: 10px; font-weight: 500; line-height: 1; letter-spacing:
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; }
-  #loading svg { animation: pulse 2.4s ease-in-out infinite; }
 }
 
 /* A burning print is worth watching without buttons over it. */
