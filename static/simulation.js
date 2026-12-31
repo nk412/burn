@@ -50,14 +50,15 @@ export class Simulation {
   }
 
   report(room) {
-    const { field, sheets } = this, { pixels, stain, plume } = field;
+    const { field, sheets } = this, { pixels, stain, browned, plume } = field;
     const ranges = [];
     let size = plume.length;
     for (const [id, { from, to }] of sheets) { ranges.push([id, from, to]); size += (to - from) * EACH; }
-    const bytes = room.bytes ?? new Uint8Array(pixels.length + stain.length);
+    const bytes = room.bytes ?? new Uint8Array(pixels.length + stain.length + browned.length);
     const numbers = room.numbers?.length >= size ? room.numbers : new Float32Array(Math.ceil(size * 1.3));
     bytes.set(pixels);
     bytes.set(stain, pixels.length);
+    bytes.set(browned, pixels.length + stain.length);
     numbers.set(plume);
     let o = plume.length;
     for (const { pos, char, solid, heat, from, to } of sheets.values()) {
@@ -75,7 +76,9 @@ export function learn(result, field, views) {
   const { bytes, numbers, ranges, lit, hot, flaming, glowing, blocks, embers, spots } = result;
   Object.assign(field, { lit, hot, flaming, glowing, blocks, embers, spots });
   field.pixels.set(bytes.subarray(0, field.pixels.length));
-  field.stain.set(bytes.subarray(field.pixels.length));
+  const at = field.pixels.length + field.stain.length;
+  field.stain.set(bytes.subarray(field.pixels.length, at));
+  field.browned.set(bytes.subarray(at));
   field.plume.set(numbers.subarray(0, field.plume.length));
   let o = field.plume.length;
   for (const [id, from, to] of ranges) {

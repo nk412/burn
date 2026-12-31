@@ -2,7 +2,7 @@
 // links (position based dynamics). Clean paper keeps its resting shape. Scorched
 // paper goes limp, then char shrinks and curls, and the links tear where the
 // strain is too high or the paper has burnt away.
-import { makeNoise } from './burn.js';
+import { makeNoise } from './noise.js';
 
 const CURL_RADIUS = 56; // cm, prints curl gently toward the emulsion side
 

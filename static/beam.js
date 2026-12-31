@@ -2,6 +2,9 @@
 // picks out the print in the dark.
 import * as THREE from 'three';
 
+/** The studio lamp: a large softbox high on the left. Where its middle is, in cm. */
+export const LAMP = new THREE.Vector3(-44, 36, 46);
+
 export const TOWARD = new THREE.Vector3(0.24, -0.34, -1);
 
 /** GLSL for how much of the beam falls on a place in the room. */

@@ -1,7 +1,8 @@
 // The small prints dealt out in front of the wall between burns. Pick one and it comes forward
 // to where the real print takes its place.
 import * as THREE from 'three';
-import { BORDER, OUTLINE, sheetHalfSize } from './print.js';
+import { BORDER, sheetHalfSize } from './print.js';
+import { OUTLINE } from './layers.js';
 import { sheetHeight } from './sheet.js';
 import { BEAM } from './beam.js';
 

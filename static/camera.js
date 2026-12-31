@@ -170,8 +170,9 @@ void main() {
   vec4 gas = vec4(0.0);
   for (int i = 0; i < 28; i++) gas += texture2D(uGas, vUv + WIDE[i] * e);
   gas /= 28.0;
-  // In the dark, soot in the flame swallows blue most and red least, so what is behind it turns amber.
-  gl_FragColor = vec4(texture2D(uImage, vUv + bend).rgb * pow(vec3(gas.a), mix(vec3(1.0), vec3(1.0, 1.9, 3.2), uDark)) + gas.rgb, 1.0);
+  float sooty = where.a; // it is grey, and dims all colours alike
+  // Soot in the flame swallows blue most and red least, so what is behind it turns amber.
+  gl_FragColor = vec4(texture2D(uImage, vUv + bend).rgb * pow(vec3(gas.a), mix(vec3(1.0, 1.2, 1.52), vec3(1.0, 1.9, 3.2), uDark)) * sooty + gas.rgb, 1.0);
 }
 `;
 

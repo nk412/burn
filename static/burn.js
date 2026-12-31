@@ -2,11 +2,13 @@
 //   T heat (paper starts giving off flammable gas near 0.45)
 //   F fuel left in the paper (1 = untouched, 0 = fully charred)
 //   C solid left (1 = whole, 0 = a hole)
-//   S scorch, the browning ahead of the fire
+//   S scorch, how far heat has weakened the paper ahead of the fire
+//   Y stain, from yellow to brown, which reaches further
 //   D distance from sound paper, in cm. Char lasts a few millimetres, then breaks away.
 // Heat conducts between neighbouring cells, which spreads the fire slowly in every
 // direction. Flames also lie against the paper above them and cook a centimetre or
 // two of it at once, so fire climbs several times faster than it goes sideways.
+import { makeNoise } from './noise.js';
 
 export const CELL = 0.04;     // cm
 export const GONE = 0.08;     // C below this counts as a hole
@@ -31,23 +33,6 @@ const HURRY_FROM = 0.5;       // share of the paper left when it starts to speed
 const LOOK_EVERY = 15;        // steps between checks of how much paper is left
 const MAX_STEP = 0.0076;      // s, keeps conduction stable (it would break down near 0.014)
 
-export function makeNoise(seed) {
-  const hash = (x, y) => {
-    let h = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed, 1274126177);
-    h = Math.imul(h ^ (h >>> 13), 1274126177);
-    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
-  };
-  const value = (x, y) => {
-    const ix = Math.floor(x), iy = Math.floor(y);
-    let fx = x - ix, fy = y - iy;
-    fx = fx * fx * (3 - 2 * fx);
-    fy = fy * fy * (3 - 2 * fy);
-    const a = hash(ix, iy), b = hash(ix + 1, iy), c = hash(ix, iy + 1), d = hash(ix + 1, iy + 1);
-    return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
-  };
-  return { value };
-}
-
 /** The grid of cells laid over a sheet. */
 class Grid {
   constructor(halfX, halfY) {
@@ -62,6 +47,7 @@ class Grid {
     this.plume = new Float32Array(this.pw * this.ph); // flame against the paper, 0 to 1
     this.stain = new Uint8Array(this.pw * this.ph);   // soot, as a texture
     this.pixels = new Uint8Array(this.nx * this.ny * 4);
+    this.browned = new Uint8Array(this.nx * this.ny); // the stain, as a texture
   }
 
   index(x, y) {
@@ -117,6 +103,7 @@ export class BurnField extends Grid {
     this.F = new Float32Array(n);
     this.C = new Float32Array(n);
     this.S = new Float32Array(n);
+    this.Y = new Float32Array(n);
     this.speed = new Float32Array(n);  // uneven paper burns unevenly
     this.D = new Float32Array(n);
     this.nextD = new Float32Array(n);
@@ -276,7 +263,7 @@ export class BurnField extends Grid {
   }
 
   substep(dt, last) {
-    const { T, nextT, F, C, S, D, speed, limit, plume, pw, w, nx, ny, columns } = this;
+    const { T, nextT, F, C, S, Y, D, speed, limit, plume, pw, w, nx, ny, columns } = this;
     const x0 = Math.max(1, this.x0 - 2), x1 = Math.min(nx, this.x1 + 2);
     const y0 = Math.max(1, this.y0 - 2), y1 = Math.min(ny, this.y1 + 2);
     const conduct = CONDUCT / (CELL * CELL) * dt;
@@ -330,6 +317,12 @@ export class BurnField extends Grid {
           }
         }
         if (t > 0.24 && S[k] < 1) S[k] += (1 - S[k]) * dt * 16 * Math.min(1, (t - 0.24) * (t - 0.24) * 14);
+        // Paper yellows long before it catches. How brown it gets depends on how hot it was, so the
+        // stain fades outward from the fire.
+        if (t > 0.03) {
+          const x = Math.min(1, (t - 0.03) / 0.5), brown = x * (1.6 - 0.6 * x);
+          if (brown > Y[k]) Y[k] += (brown - Y[k]) * Math.min(1, dt * 14);
+        }
 
         t += change;
         nextT[k] = t;
@@ -475,13 +468,14 @@ export class BurnField extends Grid {
   get hot() { return this.x0 <= this.x1; }
 
   writePixels(x0, x1, y0, y1) {
-    const { T, F, C, S, D, w, nx, pixels } = this;
+    const { T, F, C, S, Y, D, w, nx, pixels, browned } = this;
     for (let j = y0; j <= y1; j++) {
       for (let i = x0; i <= x1; i++) {
         const k = j * w + i, p = ((j - 1) * nx + i - 1) * 4;
         pixels[p] = Math.min(255, T[k] * 255 / HEAT_RANGE);
         pixels[p + 1] = F[k] * 255;
         pixels[p + 2] = C[k] * 255;
+        browned[p / 4] = 255 * Math.max(Y[k], 1 - F[k]);
         // Scorch in the lower half of the range, then distance once it is char.
         pixels[p + 3] = 127.5 * (Math.max(S[k], 1 - F[k]) + Math.min(1, D[k] / DIST_RANGE));
       }
