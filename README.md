@@ -1,6 +1,10 @@
 <p align="center"><b><i>Burn After Viewing</i></b></p>
 
 <p align="center">
+  <img src="docs/hole.jpg" width="100%" alt="Flames crossing a portrait print, with the paper blistering, charring and burning through to a teal wall">
+</p>
+
+<p align="center">
   <img src="docs/hero.webp" width="100%" alt="A portrait print burning against a dark background">
 </p>
 
