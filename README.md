@@ -29,6 +29,7 @@ Built over a day by driving Opus 5.6. Over a dozen stock videos of burning paper
 - **Smoke** rises in thin, folding wisps from the glowing edge, and thin dark soot from the tips of the flames.
 - **Firelight** comes from the flames themselves. It flickers on the paper and the wall, and the print casts a shadow.
 - **The camera** has depth of field, glare, heat haze and film grain.
+- **Sound** is made as it burns, and none of it is recorded. The flutter of the flames follows the simulated gas, and every crackle is a crack, a tear or a spark that you can see, heard from where it is in the picture.
 
 ## Play with it
 
@@ -48,6 +49,8 @@ Built over a day by driving Opus 5.6. Over a dozen stock videos of burning paper
     python3 app.py
 
 Python 3 and a browser with WebGL 2 are needed. There is nothing to install or build. The whole app is the `static/` folder, so it can be served by any web host. For Cloudflare, run `npx wrangler deploy`.
+
+Browsers only let a page make this kind of sound over HTTPS or on `localhost`, so a phone that opens it from your computer's address on the Wi-Fi gets the picture without the sound.
 
 ## Credits
 

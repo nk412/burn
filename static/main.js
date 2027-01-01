@@ -12,6 +12,7 @@ import { createTray, smallPrint } from './tray.js';
 import { loadLettering } from './credit.js';
 import { createRecorder, takePhoto } from './record.js';
 import { createStats } from './stats.js';
+import { createSound } from './sound.js';
 import { CARD, endLoading, extrasHere, failed, kept, withDownload } from './loading.js';
 import { PHONE, PHONE_FRAME, PHONE_SHARP, PHONE_PATIENCE } from './phone.js';
 
@@ -466,6 +467,7 @@ function advance(step, slow) {
   print.mesh.quaternion.copy(held);
   print.mesh.updateMatrixWorld();
   blaze.update(step, lighter ? aimFlame() : null, slow, carry);
+  if (!slow) sound.hear(blaze.heard, step, eye, tanHalf(fov), canvas.clientWidth / canvas.clientHeight, fitDistance); // slowed down, a fire has no sound of its own
   clock += step;
   beside += blaze.worked;
   if (blaze.over) document.body.classList.remove('watching');
@@ -628,6 +630,8 @@ wallButton.addEventListener('click', () => {
   try { localStorage.setItem('wall', document.documentElement.dataset.wall); } catch { /* it lasts until the page is closed */ }
 });
 
+const sound = createSound(document.getElementById('sound'));
+
 // ---------- Recordings and photos ----------
 
 const recordButton = document.getElementById('record');
@@ -635,7 +639,7 @@ const recorder = createRecorder(canvas, (error) => {
   recordButton.setAttribute('aria-pressed', 'false');
   recordButton.disabled = false;
   if (error) say(error.message);
-});
+}, sound);
 recordButton.addEventListener('click', () => {
   if (recorder.running) {
     recordButton.disabled = true; // until it is saved

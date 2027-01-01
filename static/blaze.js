@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import { createSmoke } from './smoke.js';
 import { makeNoise } from './noise.js';
 import { learn } from './simulation.js';
+import { ASH, CRUMB, PIECE, SPARK } from './burn.js';
 import { BACK } from './wall.js';
 
 // Irregular wandering between -1 and 1. Nothing in a fire repeats on a beat.
@@ -15,6 +16,9 @@ const MAX_FLAKES = 28;
 const SPECKS = 700;
 const WIND = 12;           // cm/s to the right, on embers and ash
 const GRAVITY = 300;       // cm/s^2, under a third of the real pull, so there is time to watch a piece go
+
+const POPS = 0.05;         // share of the embers thrown that go with a pop
+const RUSTLES = 0.25;      // share of the specks of ash that are heard to fall off
 
 const SHUTTER = 1 / 160; // seconds, long enough for fast embers to streak a little
 
@@ -117,6 +121,12 @@ export function createBlaze(print, fire, scene) {
 
   const p3 = [0, 0, 0];
   const v = new THREE.Vector3(), w = new THREE.Vector3();
+
+  // What the last step would have sounded like, for sound.js. events: [kind, x, y, z, size] each,
+  // with the place in the room, and the kinds and sizes as burn.js lists them.
+  const heard = { flaming: 0, glowing: 0, crumbling: 0, power: 0, centre: null, lighter: null, flame: fire.flame, events: [] };
+  const hear = (kind, at, size) => heard.events.push(kind, at.x, at.y, at.z, size);
+  const spot = new THREE.Vector3();
   const inverse = new THREE.Matrix4();
   const centre = new THREE.Vector3();
   const bounds = new THREE.Box3();
@@ -213,12 +223,17 @@ export function createBlaze(print, fire, scene) {
   }
 
   function crumble(members, from, matrix) {
+    let bits = 0;
+    spot.set(0, 0, 0);
     for (const k of members) {
       if (from.solid[k] < 0.1) continue;
       v.fromArray(from.pos, k * 4).applyMatrix4(matrix);
+      spot.add(v);
+      bits++;
       if (Math.random() < 0.5) throwSpeck(v, Math.random() < 0.12, 0.08);
       field.erase(sheet.u[k], sheet.v[k], sheet.dx * 0.75, sheet.dy * 0.75);
     }
+    if (bits) hear(CRUMB, spot.divideScalar(bits), bits);
   }
 
   /** Which way a piece is longest, in its own frame, and how long and wide it is, in cm. */
@@ -265,6 +280,7 @@ export function createBlaze(print, fire, scene) {
     mesh.quaternion.copy(origin.quaternion);
     mesh.updateMatrixWorld();
     room.add(mesh);
+    hear(PIECE, mesh.position, members.length * (0.4 + 0.6 * clean)); // sound paper tears louder than char
     const bend = Math.random() * Math.PI, r = () => (Math.random() - 0.5) * 2;
     const twist = new THREE.Vector3(r() * 0.4, r() * 0.4, r() * 0.4); // it lets go, and is not thrown
     flakes.push({
@@ -372,7 +388,10 @@ export function createBlaze(print, fire, scene) {
     u.uCrumble.value = f.crumbling;
     if (f.crumbling > 0 && Math.random() < dt * Math.min(60, left * 0.7)) {
       const k = list[Math.floor(Math.random() * list.length)];
-      if (solid[k] > 0.1) throwSpeck(v.fromArray(pos, k * 4).applyMatrix4(f.mesh.matrixWorld), false, 0.06, true);
+      if (solid[k] > 0.1) {
+        throwSpeck(v.fromArray(pos, k * 4).applyMatrix4(f.mesh.matrixWorld), false, 0.06, true);
+        if (Math.random() < RUSTLES) hear(ASH, v, 1);
+      }
     }
   }
 
@@ -529,6 +548,8 @@ export function createBlaze(print, fire, scene) {
     specks,
     smoke: smoke.mesh,
     get flaming() { return field.flaming; },
+    /** What the last step would have sounded like. */
+    heard,
     /** How many pieces are falling. */
     get pieces() { return flakes.length; },
     /** True to stop the paper burning while the flames and embers carry on. */
@@ -579,8 +600,11 @@ export function createBlaze(print, fire, scene) {
       lastStep = dt;
       time += dt;
       const result = simulation.take();
+      heard.events.length = 0;
       if (result) {
         learn(result, field, new Map([[0, sheet], ...flakes.map((f) => [f.id, f.sheet])]));
+        const { sounds } = field;
+        for (let i = 0; i < sounds.length; i += 4) hear(sounds[i], worldAt(sounds[i + 1], sounds[i + 2], w), sounds[i + 3]);
       }
       worked = result?.beside ?? 0;
       if (lighter) kindle = { x: lighter.x, y: lighter.y, near: lighter.near, left: 0.9 };
@@ -604,7 +628,9 @@ export function createBlaze(print, fire, scene) {
         if (Math.random() > 0.32) continue;
         const i = k % field.w, j = Math.floor(k / field.w);
         worldAt((i - 0.5) * field.cell - sheet.halfX, (j - 0.5) * field.cell - sheet.halfY, w);
-        throwSpeck(w, Math.random() < 0.6, 0.05);
+        const ember = Math.random() < 0.6;
+        throwSpeck(w, ember, 0.05);
+        if (ember && Math.random() < POPS) hear(SPARK, w, 1);
       }
       moveSpecks(dt);
       smoke.update(dt, { worldAt, centre, draw: Math.min(1, power / 5), fires });
@@ -620,6 +646,7 @@ export function createBlaze(print, fire, scene) {
         f.latest = { position: f.mesh.position.clone(), quaternion: f.mesh.quaternion.clone() };
       }
       quiet = lighter || power > 0.01 || field.glowing > 0.05 || flakes.length || smoke.living ? 0 : quiet + dt;
+      Object.assign(heard, { flaming: field.flaming, glowing: field.glowing, crumbling: field.crumbling ?? 0, power, centre, lighter: lighter ? lighter.at : null });
     },
 
     dispose() {

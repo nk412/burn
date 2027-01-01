@@ -242,6 +242,37 @@ export function createFirelight(renderer, N) {
     const { width: w, height: h } = to, x = Math.max(0, Math.floor(extent.x0 * w) - 1), y = Math.max(0, Math.floor(extent.y0 * h) - 1);
     to.scissor.set(x, y, Math.min(w, Math.ceil(extent.x1 * w) + 1) - x, Math.min(h, Math.ceil(extent.y1 * h) + 1) - y);
   };
+  // How much flame there is and where, for the sound of it. The coarsest copy of the gas is small
+  // enough to bring back from the graphics chip: asked for now, it arrives a frame or two later
+  // without holding anything up.
+  const flame = { amount: 0, x: 0, y: 0, z: 0, wide: 0, known: false };
+  let asked = 0, measures = true, fire = 0;
+  function measure(box) {
+    if (!measures || asked > 3) return; // the chip is behind, so skip this one
+    const { size, target: from } = levels[3];
+    const pixels = new Uint16Array(from.width * from.height * 4);
+    const cube = box.uCell * 16, min = box.uMin.clone(), mine = fire;
+    asked++;
+    renderer.readRenderTargetPixelsAsync(from, 0, 0, from.width, from.height, pixels).then(() => {
+      if (mine !== fire) return; // that fire is out
+      let sum = 0, x = 0, y = 0, z = 0, xx = 0;
+      for (let k = 0; k < size.z; k++) {
+        for (let j = 0; j < size.y; j++) {
+          for (let i = 0; i < size.x; i++) {
+            const light = THREE.DataUtils.fromHalfFloat(pixels[((Math.floor(k / TILES) * size.y + j) * from.width + (k % TILES) * size.x + i) * 4]);
+            if (!(light > 0)) continue;
+            sum += light; x += light * i; y += light * j; z += light * k; xx += light * i * i;
+          }
+        }
+      }
+      const at = (along, least) => least + (sum > 0 ? along / sum + 0.5 : 0) * cube;
+      flame.amount = sum * cube ** 3; // the light of 1 cm^3 of the brightest flame is 1
+      flame.x = at(x, min.x); flame.y = at(y, min.y); flame.z = at(z, min.z);
+      flame.wide = sum > 0 ? Math.sqrt(Math.max(0, xx / sum - (x / sum) ** 2)) * cube : 0;
+      flame.known = true;
+    }, () => { measures = false; flame.known = false; }).finally(() => asked--);
+  }
+
   const wipe = (all = [map, rough, wall]) => {
     const alpha = renderer.getClearAlpha();
     renderer.setClearAlpha(0);
@@ -256,6 +287,10 @@ export function createFirelight(renderer, N) {
     map: map.texture,
     wall: wall.texture,
     wipe,
+    /** The flames as last measured: { amount, x, y, z, wide, known }, in cm, in the space of the gas. */
+    flame,
+    /** A new fire, with no flames yet. */
+    forget() { fire++; flame.amount = flame.wide = 0; flame.known = false; },
     setSheet(half) { for (const t of [map, rough]) t.setSize(Math.ceil(2 * half.x / MAP_STEP), Math.ceil(2 * half.y / MAP_STEP)); },
 
     /** bodies: [{ uniforms, matrix }] of every piece of paper, in the same space as the gas. */
@@ -270,6 +305,7 @@ export function createFirelight(renderer, N) {
         draw(reduce, to);
         from = to.texture;
       });
+      measure(box);
       wipe([map, rough]);
       const autoClear = renderer.autoClear;
       renderer.autoClear = false;

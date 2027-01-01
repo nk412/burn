@@ -3,6 +3,7 @@
 // paper goes limp, then char shrinks and curls, and the links tear where the
 // strain is too high or the paper has burnt away.
 import { makeNoise } from './noise.js';
+import { CRINKLE, RIP, SNAP, TICK } from './burn.js';
 
 const CURL_RADIUS = 56; // cm, prints curl gently toward the emulsion side
 
@@ -28,6 +29,7 @@ const BUCKLE = 0.62;   // cm, how high the buckles rise
 const APART = 0.15;    // cm between two layers that touch, enough that neither slips between the other's particles
 const BESIDE = 3;      // particles this near each other on the sheet never count as touching
 const LIFT = 0.45;     // cm, how far the drying side pulls the sheet toward the image side
+const CRINKLES = 0.1;  // buckles heard, for each cm a particle of drying paper moves
 
 /** What the page itself needs to know of a sheet: where its particles are and how burnt. */
 export class SheetView {
@@ -283,7 +285,7 @@ export class Sheet extends SheetView {
 
   /** Heat dries the paper ahead of the burn, and drying paper shrinks unevenly and buckles.
    *  This reshapes what the clean sheet holds to, so everything else follows. */
-  buckle(dt) {
+  buckle(dt, field) {
     const { n, gx, gy, warmth, dry, ripple, char, soft, rest, old, solid } = this;
     const side = Math.exp(-this.dx / AHEAD), corner = Math.exp(-Math.hypot(this.dx, this.dy) / AHEAD);
     for (let k = 0; k < n; k++) warmth[k] = solid[k] < 0.1 ? 1 : Math.max(char[k], soft[k] > 0.6 ? soft[k] : 0);
@@ -318,6 +320,7 @@ export class Sheet extends SheetView {
         const move = (now - before) * BUCKLE * ripple[k] + (now * now - before * before) * LIFT;
         rest[k * 3 + 2] += move;
         old[k * 3 + 2] += move; // so the change of shape is not mistaken for speed
+        if (solid[k] > 0.1 && Math.random() < Math.abs(move) * CRINKLES) field.heard(CRINKLE, this.u[k], this.v[k], Math.abs(move));
       }
     }
   }
@@ -340,6 +343,9 @@ export class Sheet extends SheetView {
       const mx = (u[i] + u[j]) / 2, my = (v[i] + v[j]) / 2;
       const hx = (v[j] - v[i]) * 0.55, hy = (u[i] - u[j]) * 0.55;
       field.cut(mx - hx, my - hy, mx + hx, my + hy);
+      // On the print that is a snap. A loose piece is all char, and gives way as quietly as a crumb.
+      if (this.shape) field.heard(TICK, mx, my, 0.045);
+      else field.heard(SNAP, mx, my, stretch);
     }
   }
 
@@ -350,7 +356,7 @@ export class Sheet extends SheetView {
     if (!this.shape) { // torn-off pieces have a shape of their own
       this.undried = (this.undried ?? 0) + dt; // slow, so every other step will do
       this.dries = !this.dries;
-      if (this.dries) { this.buckle(this.undried); this.undried = 0; }
+      if (this.dries) { this.buckle(this.undried, field); this.undried = 0; }
     }
     this.tear(field);
     const { list, pos, old, rest, soft, char, heat, solid, noise } = this;
@@ -706,6 +712,7 @@ export class Sheet extends SheetView {
     this.strain = 0;
     for (const m of areas) if (m.length < least) for (const k of m) area[k] = 0;
     spread(big.flat(), () => true); // share the char out between them
+    let broke = 0, x = 0, y = 0;
     for (const l of this.active) {
       const i = a[l], j = b[l];
       if (!whole[l] || !area[i] || !area[j] || area[i] === area[j]) continue;
@@ -714,6 +721,8 @@ export class Sheet extends SheetView {
       const mx = (u[i] + u[j]) / 2, my = (v[i] + v[j]) / 2;
       const hx = (v[j] - v[i]) * 0.55, hy = (u[i] - u[j]) * 0.55;
       field.cut(mx - hx, my - hy, mx + hx, my + hy);
+      broke++; x += mx; y += my;
     }
+    if (broke) field.heard(RIP, x / broke, y / broke, broke);
   }
 }

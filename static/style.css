@@ -82,6 +82,7 @@ button.icon:not([aria-pressed]), #pause { color: var(--paper); }
 button span { font-size: 10px; font-weight: 500; line-height: 1; letter-spacing: .01em; }
 #wall .next { fill: var(--next); }
 #record[aria-pressed="true"] .dot { fill: #ff4b2e; }
+#sound[aria-pressed="false"] .waves { display: none; }
 #record:disabled { opacity: .5; cursor: default; }
 
 #message {
@@ -191,6 +192,10 @@ button span { font-size: 10px; font-weight: 500; line-height: 1; letter-spacing:
   .bar { flex-direction: column; align-items: stretch; gap: 14px; padding: 18px 10px; }
   .actions { gap: 6px; margin: 0; justify-content: center; flex-wrap: wrap; }
   .group button, button.icon { width: 44px; }
+}
+@media (max-width: 410px) { /* so that all eight still fit in one row */
+  .actions { gap: 4px; }
+  .group button, button.icon { width: 40px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

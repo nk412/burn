@@ -33,6 +33,21 @@ const HURRY_FROM = 0.5;       // share of the paper left when it starts to speed
 const LOOK_EVERY = 15;        // steps between checks of how much paper is left
 const MAX_STEP = 0.0076;      // s, keeps conduction stable (it would break down near 0.014)
 
+// What can be heard, listed as it happens for sound.js: [kind, x, y, size] each, with (x, y) on the sheet.
+export const TICK = 1;        // a crumb of char breaks away. size: how much of its cell went at once
+export const CRACK = 2;       // char splits open. size: how long the split is, in cm
+export const CREEP = 3;       // a crack runs on a little
+export const SNAP = 4;        // stretched char gives way
+export const RIP = 5;         // the char that joined two sound parts tears through. size: how many links broke
+export const CRINKLE = 6;     // drying paper buckles. size: how far it moved, in cm
+export const PIECE = 7;       // a piece comes loose. size: how many particles of the sheet it is
+export const CRUMB = 8;       // a bit too small to fall as a piece goes to specks. size: its particles
+export const SPARK = 9;       // an ember is thrown off with a pop
+export const ASH = 10;        // a speck falls off a piece that has burnt to ash
+const TICKS = 0.01;           // crumbs heard, for each cell of char that breaks away
+const CREEPS = 0.05;          // chance that a crack is heard each time it runs on
+const MOST_HEARD = 24;        // of the faintest sounds in a step, as more than that is one noise
+
 /** The grid of cells laid over a sheet. */
 class Grid {
   constructor(halfX, halfY) {
@@ -73,6 +88,8 @@ export class BurnView extends Grid {
     this.blocks = [];
     this.embers = [];
     this.spots = [];  // glowing char that smoke could rise from
+    this.sounds = []; // what the last step would have sounded like
+    this.crumbling = 0;
     this.orders = [];
   }
 
@@ -138,6 +155,9 @@ export class BurnField extends Grid {
     this.columns = nx >= ny ? 4 : 2; // eight blocks, one firelight each
     this.blocks = Array.from({ length: 8 }, () => ({ power: 0, x: 0, y: 0 }));
     this.embers = [];       // a few glowing cells, picked at random
+    this.sounds = [];       // what was heard since they were last taken
+    this.crumbled = 0;      // cells of char that broke away in this step
+    this.crumbling = 0;     // cm^2/s of char breaking away
     this.writePixels(1, nx, 1, ny);
   }
 
@@ -165,6 +185,14 @@ export class BurnField extends Grid {
     }
     this.grow(i0, i1, j0, j1);
   }
+
+  /** Note a sound at (x, y) on the sheet. */
+  heard(kind, x, y, size) {
+    if (this.sounds.length < MOST_HEARD * 4 || (kind !== TICK && kind !== CRINKLE)) this.sounds.push(kind, x, y, size);
+  }
+
+  /** The same, for a place in cells. */
+  heardAt(kind, i, j, size) { this.heard(kind, (i - 0.5) * CELL - this.halfX, (j - 0.5) * CELL - this.halfY, size); }
 
   /** Tear the char along a line. */
   cut(xa, ya, xb, yb) {
@@ -313,6 +341,8 @@ export class BurnField extends Grid {
             const eaten = Math.min(c, CRUMBLE * dt * Math.min(1, over * 12));
             C[k] = c - eaten < 0.02 ? 0 : c - eaten;
             change += GLOW_HEAT * eaten;
+            this.crumbled += eaten;
+            if (Math.random() < eaten * TICKS) this.heardAt(TICK, i, j, eaten);
             if (last && this.embers.length < 9 && Math.random() < 0.0036) this.embers.push(k);
           }
         }
@@ -345,6 +375,8 @@ export class BurnField extends Grid {
     if (last) {
       this.flaming = gas * CELL * CELL / dt;
       this.glowing = glow * CELL * CELL;
+      this.crumbling = this.crumbled * CELL * CELL / (dt * Math.max(1, this.steps));
+      this.crumbled = 0;
       for (const b of this.blocks) {
         if (b.power <= 0) continue;
         b.x = (b.x / b.power - 0.5) * CELL - this.halfX;
@@ -422,6 +454,7 @@ export class BurnField extends Grid {
         tip.left -= 0.8 * CELL;
         if (tip.left < 0 || size <= 0.02 || tip.i < 1 || tip.j < 1 || tip.i > nx || tip.j > ny) { tips.splice(n, 1); break; }
         open(tip.i, tip.j, i, j);
+        if (Math.random() < CREEPS) this.heardAt(CREEP, tip.i, tip.j, 0.8 * CELL);
       }
     }
     if (this.x0 > this.x1) return;
@@ -448,6 +481,7 @@ export class BurnField extends Grid {
       path.forEach(([x, y], s) => open(x, y, ...(path[s - 1] ?? [i, j])));
       const [x, y] = this.slope(i, j, 4), size = Math.hypot(x, y) || 1;
       tips.push({ i, j, x: -x / size, y: -y / size, left: 0.5 + 2 * Math.random() });
+      this.heardAt(CRACK, i, j, (path.length + 1) * 0.8 * CELL);
     }
   }
 

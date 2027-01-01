@@ -617,6 +617,7 @@ export function createFire(renderer) {
     }
     renderer.setClearAlpha(old);
     firelight.wipe();
+    firelight.forget();
     lit = -1;
     ready = false;
   }
@@ -636,6 +637,8 @@ export function createFire(renderer) {
   return {
     light: firelight.map,
     wallLight: firelight.wall,
+    /** How much flame there is and where: see light.js. */
+    flame: firelight.flame,
     get volume() { return volume; },
     clear,
 
