@@ -1,23 +1,20 @@
 <p align="center"><b><i>Burn After Viewing</i></b></p>
 
 <p align="center">
+  <img src="docs/hero.webp" width="100%" alt="A portrait print burning against a dark background">
+
   <img src="docs/hole.jpg" width="100%" alt="Flames crossing a portrait print, with the paper blistering, charring and burning through to a teal wall">
 </p>
 
-<p align="center">
-  <img src="docs/hero.webp" width="100%" alt="A portrait print burning against a dark background">
-</p>
+An attempt at a photorealistic, real-time, interactive simulation of burning paper.
 
-An attempt at a photorealistic, real-time, interactive simulation of burning paper. Try it [here](https://burn.nk412.com).
+### Try it [here](https://burn.nk412.com).
 
 Built over a day by driving Opus 5.6. Over a dozen stock videos of burning paper were studied to pull out the little details.
 
 **Put together, it burns hotter than the sum of its parts.**
 <p align="center">
   <img src="docs/daylight.jpg" width="100%" alt="A print of two women burning with the lights on, in front of a mustard wall">
-</p>
-
-<p align="center">
   <img src="docs/flame.jpg" width="100%" alt="A tall flame crossing a portrait print in the dark, with sparks and smoke drifting off it">
 </p>
 
