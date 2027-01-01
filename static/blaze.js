@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { createSmoke } from './smoke.js';
 import { makeNoise } from './noise.js';
 import { learn } from './simulation.js';
-import { ASH, CRUMB, PIECE, SPARK } from './burn.js';
+import { CRUMB, PIECE, SPARK } from './burn.js';
 import { BACK } from './wall.js';
 
 // Irregular wandering between -1 and 1. Nothing in a fire repeats on a beat.
@@ -18,7 +18,6 @@ const WIND = 12;           // cm/s to the right, on embers and ash
 const GRAVITY = 300;       // cm/s^2, under a third of the real pull, so there is time to watch a piece go
 
 const POPS = 0.05;         // share of the embers thrown that go with a pop
-const RUSTLES = 0.25;      // share of the specks of ash that are heard to fall off
 
 const SHUTTER = 1 / 160; // seconds, long enough for fast embers to streak a little
 
@@ -124,7 +123,7 @@ export function createBlaze(print, fire, scene) {
 
   // What the last step would have sounded like, for sound.js. events: [kind, x, y, z, size] each,
   // with the place in the room, and the kinds and sizes as burn.js lists them.
-  const heard = { flaming: 0, glowing: 0, crumbling: 0, power: 0, centre: null, lighter: null, flame: fire.flame, events: [] };
+  const heard = { flaming: 0, centre: null, flame: fire.flame, events: [] };
   const hear = (kind, at, size) => heard.events.push(kind, at.x, at.y, at.z, size);
   const spot = new THREE.Vector3();
   const inverse = new THREE.Matrix4();
@@ -388,10 +387,7 @@ export function createBlaze(print, fire, scene) {
     u.uCrumble.value = f.crumbling;
     if (f.crumbling > 0 && Math.random() < dt * Math.min(60, left * 0.7)) {
       const k = list[Math.floor(Math.random() * list.length)];
-      if (solid[k] > 0.1) {
-        throwSpeck(v.fromArray(pos, k * 4).applyMatrix4(f.mesh.matrixWorld), false, 0.06, true);
-        if (Math.random() < RUSTLES) hear(ASH, v, 1);
-      }
+      if (solid[k] > 0.1) throwSpeck(v.fromArray(pos, k * 4).applyMatrix4(f.mesh.matrixWorld), false, 0.06, true);
     }
   }
 
@@ -646,7 +642,8 @@ export function createBlaze(print, fire, scene) {
         f.latest = { position: f.mesh.position.clone(), quaternion: f.mesh.quaternion.clone() };
       }
       quiet = lighter || power > 0.01 || field.glowing > 0.05 || flakes.length || smoke.living ? 0 : quiet + dt;
-      Object.assign(heard, { flaming: field.flaming, glowing: field.glowing, crumbling: field.crumbling ?? 0, power, centre, lighter: lighter ? lighter.at : null });
+      heard.flaming = field.flaming;
+      heard.centre = centre;
     },
 
     dispose() {

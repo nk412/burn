@@ -1,11 +1,13 @@
-// The sound of the fire. Nothing is recorded: every step of the simulation says what just happened
-// (how much flame there is and how fast it is changing, where char cracked, what tore off), and
-// sound-synth.js makes the sound of that on the audio thread. So what is heard is what is seen.
+// The sound of the fire. Every step of the simulation says what just happened (how much flame
+// there is, where char cracked, what tore off), and sound-player.js plays that on the audio thread
+// with the crackles and the rumble of a real fire. So what is heard is what is seen.
 //
 // A browser lets a page make sound only once it has been touched, so the first press starts it.
-import { HEAD, EACH } from './sound-synth.js';
+import { HEAD, EACH } from './sound-player.js';
+import { kept } from './loading.js';
 
-const SYNTH = new URL('./sound-synth.js', import.meta.url);
+const PLAYER = new URL('./sound-player.js', import.meta.url);
+const RECORDINGS = ['sounds/crackles.wav', 'sounds/flames.wav']; // made by tools/make_sounds.py
 const REST_AFTER = 4000; // ms of silence before the sound card is let go
 const WIDTH = 0.85;      // how far to one side the edge of the picture is heard
 const MOST = 96;         // sounds in a step, at most
@@ -18,7 +20,7 @@ const hearing = (far) => Math.min(2.4, Math.max(0.45, far ** -0.6));
 export function createSound(button) {
   const Context = globalThis.AudioContext ?? globalThis.webkitAudioContext;
   const able = Boolean(Context && globalThis.AudioWorkletNode); // only a page served securely may run code on the audio thread
-  let context = null, synth = null, level = null, tape = null;
+  let context = null, player = null, level = null, tape = null;
   let on = true;
   let last = 0;         // when a step was last heard
   let taping = false;   // a recording needs the sound to keep running through any silence
@@ -31,9 +33,12 @@ export function createSound(button) {
       context = new Context({ latencyHint: 'interactive' });
       level = context.createGain();
       level.connect(context.destination);
-      context.audioWorklet.addModule(SYNTH).then(() => {
-        synth = new AudioWorkletNode(context, 'fire', { numberOfInputs: 0, outputChannelCount: [2] });
-        synth.connect(level);
+      const recordings = Promise.all(RECORDINGS.map((url) => kept(url).then((file) => file.arrayBuffer())));
+      Promise.all([recordings, context.audioWorklet.addModule(PLAYER)]).then(([[crackles, flames]]) => {
+        const node = new AudioWorkletNode(context, 'fire', { numberOfInputs: 0, outputChannelCount: [2] });
+        node.port.postMessage({ crackles, flames }, [crackles, flames]);
+        node.connect(level);
+        player = node;
       }).catch((error) => console.warn('No sound:', error));
       last = performance.now(); // the first press is what lets it play at all, so play now
       setInterval(rest, 1000);
@@ -69,8 +74,8 @@ export function createSound(button) {
       if (!on || !context) return;
       last = performance.now();
       if (context.state !== 'running') context.resume().catch(() => {});
-      if (!synth) return;
-      const { events, flame, centre, lighter } = heard;
+      if (!player) return;
+      const { events, flame, centre } = heard;
       const count = Math.min(MOST, events.length / 5);
       const note = new Float32Array(HEAD + count * EACH);
       // Paper can't burn without a flame, so a measurement that says it does has failed.
@@ -81,13 +86,9 @@ export function createSound(button) {
       note[0] = seconds;
       note[1] = measured ? flame.amount : -1;
       note[2] = heard.flaming;
-      note[3] = heard.glowing;
-      note[4] = heard.crumbling;
-      note[5] = side(from.x, from.z);
-      note[6] = from === flame ? flame.wide / (Math.max(1, eye.z - from.z) * tan * aspect) : 0.2;
-      note[7] = hearing(away(from.x, from.y, from.z) / fit);
-      note[8] = lighter ? 1 : 0;
-      note[9] = lighter ? side(lighter.x, lighter.z) : 0;
+      note[3] = side(from.x, from.z);
+      note[4] = from === flame ? flame.wide / (Math.max(1, eye.z - from.z) * tan * aspect) : 0.2;
+      note[5] = hearing(away(from.x, from.y, from.z) / fit);
       for (let i = 0, o = HEAD; i < count; i++, o += EACH) {
         const e = i * 5, x = events[e + 1], y = events[e + 2], z = events[e + 3];
         note[o] = events[e];
@@ -95,7 +96,7 @@ export function createSound(button) {
         note[o + 2] = side(x, z);
         note[o + 3] = hearing(away(x, y, z) / fit);
       }
-      synth.port.postMessage(note, [note.buffer]);
+      player.port.postMessage(note, [note.buffer]);
     },
 
     /** The sound as a track for a recording, or null if there is none to record. Call from a press. */

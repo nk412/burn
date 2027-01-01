@@ -29,7 +29,7 @@ Built over a day by driving Opus 5.6. Over a dozen stock videos of burning paper
 - **Smoke** rises in thin, folding wisps from the glowing edge, and thin dark soot from the tips of the flames.
 - **Firelight** comes from the flames themselves. It flickers on the paper and the wall, and the print casts a shadow.
 - **The camera** has depth of field, glare, heat haze and film grain.
-- **Sound** is made as it burns, and none of it is recorded. The flutter of the flames follows the simulated gas, and every crackle is a crack, a tear or a spark that you can see, heard from where it is in the picture.
+- **Sound** is that of a real fire, taken apart. Each crackle is played when something cracks, tears or sparks, from where it is in the picture, and the rumble of the flames rises and falls with the simulated gas.
 
 ## Play with it
 
@@ -57,6 +57,7 @@ Browsers only let a page make this kind of sound over HTTPS or on `localhost`, s
 - [three.js](https://threejs.org) r188, MIT, in `static/vendor`
 - Tone mapping in `static/camera.js`, based on [Khronos PBR Neutral](https://github.com/KhronosGroup/ToneMapping)
 - Hanken Grotesk, SIL Open Font License, in `static/fonts`
+- `static/sounds`: cut by `tools/make_sounds.py` from the recording *Fire crackling* by DRAGON-STUDIO
 - Space Mono, on the blank print and the backs of samples, SIL Open Font License, in `tools/fonts` and `static/fonts`
 - `static/samples/raised-hands.jpg`: photo by [Nahid Hatami](https://unsplash.com/@i_am_nah) on [Unsplash](https://unsplash.com/photos/person-raising-both-hands--S4OsO0c6Ts)
 - `static/samples/incense.jpg`: photo by [Azim Khan Ronnie](https://unsplash.com/@azimronnie) on [Unsplash](https://unsplash.com/photos/person-gathering-pink-incense-bundles-Gzk7wlz4314)

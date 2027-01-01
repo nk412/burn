@@ -66,15 +66,15 @@ export class Simulation {
       o += (to - from) * 4;
       for (const list of [char, solid, heat]) { numbers.set(list.subarray(from, to), o); o += to - from; }
     }
-    const { lit, hot, flaming, glowing, crumbling, blocks, embers } = field;
-    return { bytes, numbers, ranges, lit, hot, flaming, glowing, crumbling, blocks, embers, spots: field.smoking(), sounds: field.sounds.splice(0) };
+    const { lit, hot, flaming, glowing, blocks, embers } = field;
+    return { bytes, numbers, ranges, lit, hot, flaming, glowing, blocks, embers, spots: field.smoking(), sounds: field.sounds.splice(0) };
   }
 }
 
 /** Copy a result into what the page keeps. views: its sheets by number, 0 for the print. */
 export function learn(result, field, views) {
-  const { bytes, numbers, ranges, lit, hot, flaming, glowing, crumbling, blocks, embers, spots, sounds } = result;
-  Object.assign(field, { lit, hot, flaming, glowing, crumbling, blocks, embers, spots, sounds });
+  const { bytes, numbers, ranges, lit, hot, flaming, glowing, blocks, embers, spots, sounds } = result;
+  Object.assign(field, { lit, hot, flaming, glowing, blocks, embers, spots, sounds });
   field.pixels.set(bytes.subarray(0, field.pixels.length));
   const at = field.pixels.length + field.stain.length;
   field.stain.set(bytes.subarray(field.pixels.length, at));

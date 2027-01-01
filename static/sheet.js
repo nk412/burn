@@ -344,7 +344,7 @@ export class Sheet extends SheetView {
       const hx = (v[j] - v[i]) * 0.55, hy = (u[i] - u[j]) * 0.55;
       field.cut(mx - hx, my - hy, mx + hx, my + hy);
       // On the print that is a snap. A loose piece is all char, and gives way as quietly as a crumb.
-      if (this.shape) field.heard(TICK, mx, my, 0.045);
+      if (this.shape) field.heard(TICK, mx, my, 1);
       else field.heard(SNAP, mx, my, stretch);
     }
   }

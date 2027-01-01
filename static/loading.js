@@ -12,7 +12,7 @@ const CODE = 'main.js';
 const needed = { [CODE]: 6e5, 'textures/ink.png': 2.9e6, 'textures/surface.png': 2.2e6, [CARD]: 1.3e5 };
 const extras = { // the page can start without these
   'samples/raised-hands.jpg': 3.9e5, 'samples/incense.jpg': 4.7e5, 'samples/two-women.jpg': 1.4e5, 'samples/blank.png': 3.3e4,
-  'fonts/space-mono.woff2': 1.7e4,
+  'fonts/space-mono.woff2': 1.7e4, 'sounds/crackles.wav': 8.4e4, 'sounds/flames.wav': 5.9e4,
 };
 const sizes = { ...needed, ...extras };
 const total = Object.values(sizes).reduce((a, b) => a + b);
