@@ -1,5 +1,5 @@
-// Records the picture as it is on the screen and saves it, as an MP4 where the browser can
-// write one and as WebM where it can't. The picture is copied
+// Records the picture as it is on the screen, with the sound of the fire if that is on, and saves
+// it, as an MP4 where the browser can write one and as WebM where it can't. The picture is copied
 // to a canvas of its own first, because its size can change while a fire runs and a video's
 // can't. Copying every frame also keeps the video going while the fire is paused.
 import { finishVideo } from './finish.js';
@@ -9,9 +9,24 @@ const LONGEST = 2560;       // pixels along the longer side
 const BITS_PER_PIXEL = 0.16; // film grain and fire need far more than most video
 const MP4 = ['video/mp4;codecs=avc1.640033', 'video/mp4;codecs=avc1.640028', 'video/mp4;codecs=avc1.4d0028', 'video/mp4;codecs=avc1.42e01f'];
 const OTHER = ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/webm'];
+const SOUND = { 'video/mp4': ['mp4a.40.2', 'opus'], 'video/webm': ['opus'] }; // ways to store sound, best first
+const SOUND_BITS = 192000; // a second: crackles are all detail
 
-/** done(error) is called when a recording has been saved, or could not be. */
-export function createRecorder(view, done) {
+/** The first way of recording that this browser has. sound: with a soundtrack. */
+function recordingType(sound) {
+  const can = (type) => MediaRecorder.isTypeSupported(type);
+  for (const type of [...MP4, ...OTHER]) {
+    if (!can(type)) continue;
+    if (!sound || !type.includes('codecs')) return type;
+    const with1 = SOUND[type.split(';')[0]].map((codec) => `${type},${codec}`).find(can);
+    if (with1) return with1;
+  }
+  return null;
+}
+
+/** done(error) is called when a recording has been saved, or could not be.
+ *  sound: gives the sound to record, from record() until recorded() is called: see sound.js. */
+export function createRecorder(view, done, sound) {
   const film = document.createElement('canvas');
   const pen = film.getContext('2d', { alpha: false });
   let recorder = null;
@@ -25,20 +40,37 @@ export function createRecorder(view, done) {
   }
 
   function start() {
-    const type = globalThis.MediaRecorder && [...MP4, ...OTHER].find((t) => MediaRecorder.isTypeSupported(t));
-    if (!type || !film.captureStream) throw new Error("This browser can't record video. Try Chrome or Safari.");
+    if (!globalThis.MediaRecorder || !film.captureStream) throw new Error("This browser can't record video. Try Chrome or Safari.");
+    let track = sound.record();
+    let type = recordingType(Boolean(track));
+    if (!type && track) { // it can record, though not with sound
+      track.stop();
+      sound.recorded();
+      track = null;
+      type = recordingType(false);
+    }
+    if (!type) throw new Error("This browser can't record video. Try Chrome or Safari.");
     const w = view.clientWidth * devicePixelRatio, h = view.clientHeight * devicePixelRatio;
     const scale = Math.min(1, LONGEST / Math.max(w, h));
     film.width = Math.round(w * scale / 2) * 2; // H.264 needs even sizes
     film.height = Math.round(h * scale / 2) * 2;
     const stream = film.captureStream(RATE);
-    const mine = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: Math.round(film.width * film.height * RATE * BITS_PER_PIXEL) });
+    if (track) stream.addTrack(track);
+    let mine;
+    try {
+      mine = new MediaRecorder(stream, { mimeType: type, videoBitsPerSecond: Math.round(film.width * film.height * RATE * BITS_PER_PIXEL), audioBitsPerSecond: SOUND_BITS });
+    } catch (error) {
+      for (const track of stream.getTracks()) track.stop();
+      if (track) sound.recorded();
+      throw error;
+    }
     const parts = [];
     let failed = null;
     mine.ondataavailable = (e) => { if (e.data.size) parts.push(e.data); };
     mine.onerror = (e) => { failed = e.error ?? new Error(); };
     mine.onstop = async () => {
       for (const track of stream.getTracks()) track.stop();
+      if (track) sound.recorded();
       let problem = null;
       try {
         if (!parts.length) throw failed ?? new Error();

@@ -33,7 +33,8 @@ function join(parts) {
 
 // ---------- MP4 ----------
 // A recording is a header with no frames in it (moov), then pairs of a list of frames (moof)
-// and the frames (mdat). It becomes one header that lists every frame, and one mdat.
+// and the frames (mdat). It becomes one header that lists every frame, and one mdat. A recording
+// with sound has two tracks, and each fragment lists the frames of both.
 
 /** Numbers, or lists of them, in 4 bytes each. A long recording has too many to pass one by one. */
 const u32 = (...lists) => {
@@ -90,50 +91,55 @@ function withDuration(bytes, at, atLong, duration) {
   return copy;
 }
 
-/** Add the frames listed in a moof that starts at `from` in the file. */
-function readFragment(moof, from, defaults, frames, chunks) {
-  const trafs = boxesIn(moof).filter((b) => b.name === 'traf');
-  if (trafs.length !== 1) throw new Error('Expected one track.');
-  const traf = trafs[0].body;
+/** Add the frames listed in a moof that starts at `from` in the file. tracks: by number, each
+ *  { defaults, frames, chunks }. chunks: of all the tracks, in the order they are found. */
+function readFragment(moof, from, tracks, chunks) {
+  let ended = from; // where the frames of the track before end
+  boxesIn(moof).filter((b) => b.name === 'traf').forEach(({ body: traf }, n) => {
+    const tfhd = viewOf(find(traf, 'tfhd')), has = tfhd.getUint32(0), track = tracks.get(tfhd.getUint32(4));
+    if (!track) throw new Error('Unexpected video layout.');
+    const { frames } = track;
+    // Places count from the start of the moof, unless the track says otherwise. In the oldest
+    // layout, a later track's count from the end of the one before.
+    let at = 8, base = n === 0 || has & 0x20000 ? from : ended, { duration, size, flags } = track.defaults;
+    if (has & 0x1) { base = Number(tfhd.getBigUint64(at)); at += 8; }
+    if (has & 0x2) at += 4;
+    if (has & 0x8) { duration = tfhd.getUint32(at); at += 4; }
+    if (has & 0x10) { size = tfhd.getUint32(at); at += 4; }
+    if (has & 0x20) flags = tfhd.getUint32(at);
 
-  const tfhd = viewOf(find(traf, 'tfhd')), has = tfhd.getUint32(0);
-  let at = 8, base = from, { duration, size, flags } = defaults;
-  if (has & 0x1) { base = Number(tfhd.getBigUint64(at)); at += 8; }
-  if (has & 0x2) at += 4;
-  if (has & 0x8) { duration = tfhd.getUint32(at); at += 4; }
-  if (has & 0x10) { size = tfhd.getUint32(at); at += 4; }
-  if (has & 0x20) flags = tfhd.getUint32(at);
-
-  // Where this fragment starts in time. Any gap before it goes to the frame before.
-  const tfdt = find(traf, 'tfdt');
-  if (tfdt) {
-    const time = tfdt[0] === 1 ? Number(viewOf(tfdt).getBigUint64(4)) : viewOf(tfdt).getUint32(4);
-    const last = frames.at(-1);
-    if (last) last.duration = Math.max(0, time - last.time);
-    frames.time = time;
-  }
-
-  let place = base;
-  for (const { name, body } of boxesIn(traf)) {
-    if (name !== 'trun') continue;
-    const trun = viewOf(body), has = trun.getUint32(0), count = trun.getUint32(4);
-    let at = 8, first = null;
-    if (has & 0x1) { place = base + trun.getInt32(at); at += 4; }
-    if (has & 0x4) { first = trun.getUint32(at); at += 4; }
-    const chunk = { start: place, size: 0, count };
-    for (let i = 0; i < count; i++) {
-      const frame = { time: frames.time ?? 0, duration, size, flags: i === 0 && first !== null ? first : flags, shift: 0 };
-      if (has & 0x100) { frame.duration = trun.getUint32(at); at += 4; }
-      if (has & 0x200) { frame.size = trun.getUint32(at); at += 4; }
-      if (has & 0x400) { frame.flags = trun.getUint32(at); at += 4; }
-      if (has & 0x800) { frame.shift = trun.getInt32(at); at += 4; }
-      frames.push(frame);
-      frames.time = frame.time + frame.duration;
-      chunk.size += frame.size;
+    // Where this fragment starts in time. Any gap before it goes to the frame before.
+    const tfdt = find(traf, 'tfdt');
+    if (tfdt) {
+      const time = tfdt[0] === 1 ? Number(viewOf(tfdt).getBigUint64(4)) : viewOf(tfdt).getUint32(4);
+      const last = frames.at(-1);
+      if (last) last.duration = Math.max(0, time - last.time);
+      frames.time = time;
     }
-    place += chunk.size;
-    if (count) chunks.push(chunk);
-  }
+
+    let place = base;
+    for (const { name, body } of boxesIn(traf)) {
+      if (name !== 'trun') continue;
+      const trun = viewOf(body), has = trun.getUint32(0), count = trun.getUint32(4);
+      let at = 8, first = null;
+      if (has & 0x1) { place = base + trun.getInt32(at); at += 4; }
+      if (has & 0x4) { first = trun.getUint32(at); at += 4; }
+      const chunk = { start: place, size: 0, count, track };
+      for (let i = 0; i < count; i++) {
+        const frame = { time: frames.time ?? 0, duration, size, flags: i === 0 && first !== null ? first : flags, shift: 0 };
+        if (has & 0x100) { frame.duration = trun.getUint32(at); at += 4; }
+        if (has & 0x200) { frame.size = trun.getUint32(at); at += 4; }
+        if (has & 0x400) { frame.flags = trun.getUint32(at); at += 4; }
+        if (has & 0x800) { frame.shift = trun.getInt32(at); at += 4; }
+        frames.push(frame);
+        frames.time = frame.time + frame.duration;
+        chunk.size += frame.size;
+      }
+      place += chunk.size;
+      if (count) { chunks.push(chunk); track.chunks.push(chunk); }
+    }
+    ended = place;
+  });
 }
 
 /** Runs of equal values, as [how many, value, how many, value...]. */
@@ -148,42 +154,54 @@ function runs(values) {
 
 async function finishMP4(file) {
   const read = createReader(file);
-  let ftyp = null, moov = null, defaults = null;
-  const frames = [], chunks = [];
+  let ftyp = null, moov = null;
+  const tracks = new Map(), chunks = []; // the picture, and the sound if there is any
   for (let at = 0; at < file.size;) {
     const { size, head, name } = boxHead(await read(at, Math.min(16, file.size - at)), file.size - at);
     if (name === 'ftyp') ftyp = (await read(at, size)).slice();
     else if (name === 'moov') {
       moov = (await read(at + head, size - head)).slice();
-      const trex = find(moov, 'mvex', 'trex');
-      if (!trex) return null; // not in fragments, so it is finished already
-      const view = viewOf(trex);
-      defaults = { duration: view.getUint32(12), size: view.getUint32(16), flags: view.getUint32(20) };
+      const mvex = find(moov, 'mvex');
+      if (!mvex) return null; // not in fragments, so it is finished already
+      for (const { name, body } of boxesIn(mvex)) {
+        if (name !== 'trex') continue;
+        const view = viewOf(body);
+        tracks.set(view.getUint32(4), { defaults: { duration: view.getUint32(12), size: view.getUint32(16), flags: view.getUint32(20) }, frames: [], chunks: [] });
+      }
     } else if (name === 'moof') {
       if (!moov) throw new Error('The video has no header.');
-      readFragment(await read(at + head, size - head), at, defaults, frames, chunks);
+      readFragment(await read(at + head, size - head), at, tracks, chunks);
     }
     at += size;
   }
-  const counts = moov && find(moov, 'trak', 'mdia', 'minf', 'stbl', 'stsz');
-  if (!ftyp || !counts || !frames.length || viewOf(counts).getUint32(8)) throw new Error('Unexpected video layout.');
+  if (!ftyp || !moov || !chunks.length) throw new Error('Unexpected video layout.');
   if (chunks.some((c) => c.start + c.size > file.size)) throw new Error('The video is cut short.');
 
   const scaleOf = (bytes) => viewOf(bytes).getUint32(bytes[0] === 1 ? 20 : 12);
-  const length = frames.reduce((sum, frame) => sum + frame.duration, 0);
-  const shown = Math.round(length / scaleOf(find(moov, 'trak', 'mdia', 'mdhd')) * scaleOf(find(moov, 'mvhd')));
+  const numberOf = (tkhd) => viewOf(tkhd).getUint32(tkhd[0] === 1 ? 20 : 12);
+  const movieScale = scaleOf(find(moov, 'mvhd'));
+  let longest = 0, listed = 0;
+  for (const { name, body } of boxesIn(moov)) {
+    if (name !== 'trak') continue;
+    const track = tracks.get(numberOf(find(body, 'tkhd'))), counts = find(body, 'mdia', 'minf', 'stbl', 'stsz');
+    if (!track || !counts || viewOf(counts).getUint32(8)) throw new Error('Unexpected video layout.');
+    track.length = track.frames.reduce((sum, frame) => sum + frame.duration, 0);
+    track.shown = Math.round(track.length / scaleOf(find(body, 'mdia', 'mdhd')) * movieScale);
+    longest = Math.max(longest, track.shown);
+    listed += track.frames.length;
+  }
 
   const bytes = chunks.reduce((sum, chunk) => sum + chunk.size, 0);
-  const large = bytes + frames.length * 32 + (1 << 20) > 2 ** 32; // too far in for 32-bit places
+  const large = bytes + listed * 32 + (1 << 20) > 2 ** 32; // too far in for 32-bit places
   const isKey = (frame) => !(frame.flags & 0x10000);
-  const keys = frames.flatMap((frame, i) => (isKey(frame) ? [i + 1] : []));
-  const times = runs(frames.map((f) => f.duration)), shifts = runs(frames.map((f) => f.shift));
-  const perChunk = chunks.flatMap((c, i) => (c.count === chunks[i - 1]?.count ? [] : [i + 1, c.count, 1]));
 
-  const header = (start) => {
-    let place = start;
-    const places = chunks.map((chunk) => { const at = place; place += chunk.size; return at; });
-    const tables = [
+  /** The lists of a track's frames, with its chunks at these places in the file. */
+  const tablesOf = ({ frames, chunks }) => {
+    const keys = frames.flatMap((frame, i) => (isKey(frame) ? [i + 1] : []));
+    const times = runs(frames.map((f) => f.duration)), shifts = runs(frames.map((f) => f.shift));
+    const perChunk = chunks.flatMap((c, i) => (c.count === chunks[i - 1]?.count ? [] : [i + 1, c.count, 1]));
+    const places = chunks.map((chunk) => chunk.place);
+    return [
       box('stts', u32(0, times.length / 2, times)),
       ...(frames.some((f) => f.shift) ? [box('ctts', u32(1 << 24, shifts.length / 2, shifts))] : []),
       ...(keys.length < frames.length ? [box('stss', u32(0, keys.length, keys))] : []),
@@ -191,26 +209,34 @@ async function finishMP4(file) {
       box('stsz', u32(0, 0, frames.length, frames.map((f) => f.size))),
       box(large ? 'co64' : 'stco', u32(0, places.length), large ? join(places.map(u64)) : u32(places)),
     ];
-    const stbl = (body) => join([...boxesIn(body).filter((b) => b.name === 'stsd').map((b) => b.whole), ...tables]);
-    const elst = (body) => { // a length of 0 meant up to the end, wherever that would be
-      const copy = body.slice(), view = viewOf(copy), long = copy[0] === 1;
-      if (view.getUint32(4) !== 1) return copy;
-      const from = long ? Number(view.getBigInt64(16)) : view.getInt32(12);
-      const left = Math.round((length - Math.max(0, from)) / length * shown);
-      copy.set(long ? u64(left) : u32(left), 8);
-      return copy;
-    };
+  };
+
+  const header = (start) => {
+    let place = start;
+    for (const chunk of chunks) { chunk.place = place; place += chunk.size; }
     const whole = boxesIn(moov).filter((b) => b.name !== 'mvex').map((b) => b.whole);
     return box('moov', rebuild(join(whole), {
-      mvhd: (body) => withDuration(body, 16, 24, shown),
-      trak: (body) => rebuild(body, {
-        tkhd: (b) => withDuration(b, 20, 28, shown),
-        edts: (b) => rebuild(b, { elst }),
-        mdia: (b) => rebuild(b, {
-          mdhd: (c) => withDuration(c, 16, 24, length),
-          minf: (c) => rebuild(c, { stbl }),
-        }),
-      }),
+      mvhd: (body) => withDuration(body, 16, 24, longest),
+      trak: (body) => {
+        const track = tracks.get(numberOf(find(body, 'tkhd'))), { length, shown } = track;
+        const stbl = (inside) => join([...boxesIn(inside).filter((b) => b.name === 'stsd').map((b) => b.whole), ...tablesOf(track)]);
+        const elst = (inside) => { // a length of 0 meant up to the end, wherever that would be
+          const copy = inside.slice(), view = viewOf(copy), long = copy[0] === 1;
+          if (view.getUint32(4) !== 1 || !length) return copy;
+          const from = long ? Number(view.getBigInt64(16)) : view.getInt32(12);
+          const left = Math.round((length - Math.max(0, from)) / length * shown);
+          copy.set(long ? u64(left) : u32(left), 8);
+          return copy;
+        };
+        return rebuild(body, {
+          tkhd: (b) => withDuration(b, 20, 28, shown),
+          edts: (b) => rebuild(b, { elst }),
+          mdia: (b) => rebuild(b, {
+            mdhd: (c) => withDuration(c, 16, 24, length),
+            minf: (c) => rebuild(c, { stbl }),
+          }),
+        });
+      },
     }));
   };
 
@@ -224,10 +250,11 @@ async function finishMP4(file) {
 // ---------- WebM ----------
 // A recording has no length and no index (Cues), and doesn't say how big its clusters of
 // frames are. All three are added, with the index first so that players see it at once.
+// Sound, if there is any, lies in the same clusters as the picture.
 
 const EBML = 0x1a45dfa3, SEGMENT = 0x18538067, SEEK_HEAD = 0x114d9b74, INFO = 0x1549a966, TRACKS = 0x1654ae6b;
 const CLUSTER = 0x1f43b675, CUES = 0x1c53bb6b, TIME = 0xe7, SIMPLE_BLOCK = 0xa3, GROUP = 0xa0, BLOCK = 0xa1;
-const REFERENCE = 0xfb, DURATION = 0x4489;
+const REFERENCE = 0xfb, DURATION = 0x4489, TRACK = 0xae, TRACK_NUMBER = 0xd7, TRACK_TYPE = 0x83, PICTURE = 1;
 
 /** An element's id and size from its first bytes. A size of null means it doesn't say. */
 function elementHead(bytes) {
@@ -314,6 +341,12 @@ async function finishWebM(file) {
   }
   if (!ebml || !info || !tracks || !keys.length) throw new Error('Unexpected video layout.');
 
+  // Every bit of sound counts as a key frame, fifty a second. The index only needs the picture's.
+  const pictures = elementsIn(elementsIn(tracks)[0].body).filter((e) => e.id === TRACK).map((e) => elementsIn(e.body))
+    .filter((track) => track.some((e) => e.id === TRACK_TYPE && number(e.body) === PICTURE))
+    .map((track) => number(track.find((e) => e.id === TRACK_NUMBER).body));
+  const listed = pictures.length ? keys.filter((key) => pictures.includes(key.track)) : keys;
+
   const duration = new Uint8Array(8);
   viewOf(duration).setFloat64(0, last + gap);
   const kept = elementsIn(info).filter((e) => e.id !== DURATION).map((e) => e.whole);
@@ -321,7 +354,7 @@ async function finishWebM(file) {
 
   // Places are counted from the start of the segment's insides, and always take 8 bytes, so
   // the parts before the clusters are the same size whatever the places are.
-  const cues = () => element(CUES, ...keys.map((key) => element(0xbb,
+  const cues = () => element(CUES, ...listed.map((key) => element(0xbb,
     element(0xb3, u64(key.time)),
     element(0xb7, element(0xf7, u64(key.track)), element(0xf1, u64(key.cluster.place ?? 0))))));
   const seek = (id, place) => element(0x4dbb, element(0x53ab, idBytes(id)), element(0x53ac, u64(place)));
